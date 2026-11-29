@@ -15,5 +15,8 @@
     "android-test-apk": 262
   },
   "jobs_success": 7,
-  "scope": "GitHub job timestamps; historical single run, not controlled benchmark. No per-case or resource baseline claimed."
+  "scope": "GitHub job timestamps; historical single run, not controlled benchmark. No per-case or resource baseline claimed.",
+  "run_started_at": "2026-11-29T21:21:04Z",
+  "last_job_completed_at": "2026-11-29T21:28:36Z",
+  "source_api": "https://api.github.com/repos/bingattban/Al-Tamam-android/actions/runs/46311654782/jobs"
 }
