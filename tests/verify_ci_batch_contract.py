@@ -1,5 +1,8 @@
 """Check CI batching retains each standalone ViewModel suite and its sources."""
 from pathlib import Path
+import os
+import subprocess
+import tempfile
 import re
 import unittest
 
@@ -37,3 +40,40 @@ class BatchContract(unittest.TestCase):
             standalone.update(re.findall(r'"\$D/(ui/state/\w+\.kt|util/\w+\.kt)"', script))
             self.assertIn(f'tests/{name}.kt', script)
         self.assertEqual(expand(command), standalone)
+
+    def test_coroutines_resolver_ignores_timing_function_and_follows_symlink(self):
+        runner = RUNNER.read_text()
+        resolver = runner.split("KOTLIN_BIN=", 1)[1].split("viewmodel_sources=(", 1)[0]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            compiler = root / "kotlin" / "bin" / "kotlinc"
+            compiler.parent.mkdir(parents=True)
+            compiler.write_text("#!/bin/sh\nexit 0\n")
+            compiler.chmod(0o755)
+            jar = root / "kotlin" / "lib" / "kotlinx-coroutines-core-jvm.jar"
+            jar.parent.mkdir()
+            jar.touch()  # Synthetic path fixture only, never used as a compiler dependency.
+            bin_dir = root / "path"
+            bin_dir.mkdir()
+            (bin_dir / "kotlinc").symlink_to(compiler)
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
+            env.pop("COROUTINES_JAR", None)
+            command = ('set -euo pipefail\nkotlinc() { command kotlinc "$@"; }\n'
+                       'KOTLIN_BIN=' + resolver + '\nprintf "%s\\n" "$COROUTINES_JAR"')
+            result = subprocess.run(["bash", "-c", command], env=env, cwd=root,
+                                    text=True, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(Path(result.stdout.strip()).resolve(), jar.resolve())
+            # A caller-supplied explicit jar remains supported.
+            override = root / "override.jar"
+            override.touch()
+            result = subprocess.run(["bash", "-c", command],
+                                    env=dict(env, COROUTINES_JAR=str(override)), cwd=root,
+                                    text=True, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(Path(result.stdout.strip()), override)
+            jar.unlink()
+            result = subprocess.run(["bash", "-c", command], env=env, cwd=root,
+                                    text=True, capture_output=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Set COROUTINES_JAR", result.stderr)

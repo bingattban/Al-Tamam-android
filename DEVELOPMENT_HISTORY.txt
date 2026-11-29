@@ -1201,3 +1201,9 @@ CI-04/05/06 — reduce duplicate runs and Kotlin/Gradle compiler overhead.
 - CI-05: debug compile + lint share one Gradle invocation (8 to 7); four dependency reports and separate assembly remain mandatory. Normal, release and SQLCipher probe paths unchanged.
 - CI-06: 13 compatible ViewModel suites compile as one jar with the exact union of sources, then run individually in fresh JVMs. Standalone scripts remain; coverage checker still rejects missing or repeated suites. New regression checks compare source inventory and stop-on-failure behavior.
 - Status: implementation pending full CI verification; no measured speedup claimed.
+
+[CI-04–06 follow-up | Phase 95]
+- Run 46295874423: PostgreSQL, Android build, lint and device instrumentation passed. Core stopped before the batched ViewModel compilation; the final publish gate correctly rejected the APK.
+- Root cause: Bash command -v kotlinc selected the timing wrapper function rather than the executable. Resolve the installed compiler with type -P, then readlink -f; preserve explicit COROUTINES_JAR override and fail closed if absent.
+- Added regression for shadowed compiler name, symlinked installation, explicit override and missing jar. Existing 13 ViewModel suites, coverage checks and all acceptance criteria remain mandatory.
+- PR #1 (Phase 93 + CI-01–03) passed run 46295682673 and merged into main at 54bec60daeb3097ac3b3f06c6a7aef5fbea0be4a. PR #3 remains unmerged pending fresh full validation against main.

@@ -121,7 +121,9 @@ kotlinc tests/daily_job_stubs/*.kt "$D/util/DailyBackupJob.kt" "$D/util/ReadTask
 java -jar "$TMP_DIR/daily-job.jar"
 # CI-06: same real coroutine library, identical ViewModel stub and exact union
 # of the standalone script source sets. Each test still gets a separate JVM.
-KOTLIN_BIN=$(readlink -f "$(command -v kotlinc)")
+# The timing wrapper is a Bash function called kotlinc. command -v returns
+# that function name rather than the installed executable; search PATH only.
+KOTLIN_BIN=$(readlink -f "$(type -P kotlinc)")
 COROUTINES_JAR="${COROUTINES_JAR:-$(dirname "$KOTLIN_BIN")/../lib/kotlinx-coroutines-core-jvm.jar}"
 [[ -f "$COROUTINES_JAR" ]] || { echo 'Set COROUTINES_JAR to a real kotlinx-coroutines-core-jvm jar' >&2; exit 1; }
 viewmodel_sources=(
