@@ -77,7 +77,14 @@ log="$RUNNER_TEMP/altamam-instrumentation.log"
 TIMEFORMAT='CI_TIMING instrumentation %3R seconds'
 instrumentation_args=()
 if [[ "$partition_name" != full ]]; then instrumentation_args=(-e ci_partition "$partition_name"); fi
+# Date-relative fixtures must not cross official Yemen midnight during this bounded run.
+# No clock mutation, retry, skipped check or change to the production login policy.
+TIMEFORMAT='CI_TIMING official-date-guard %3R seconds'
+time device_day=$(python3 tests/ci_device_date_guard.py wait)
+printf 'CI_DATE_GUARD: official date=%s\n' "$device_day"
+TIMEFORMAT='CI_TIMING instrumentation %3R seconds'
 time timeout 600 adb shell am instrument -w -r "${instrumentation_args[@]}" com.altamam.app.acceptance.test/com.altamam.app.FoundationInstrumentation | tee "$log"
+python3 tests/ci_device_date_guard.py check "$device_day"
 if [[ "$partition_name" != full ]]; then
     python3 tests/ci_parallel_evidence.py record "$CI_PREBUILT_DIR" "$partition_name" "$log" "$RUNNER_TEMP/altamam-shard-evidence"
     exit 0

@@ -4,9 +4,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 from ci_device_partitions import MANIFEST, partition
-from verify_device_completion import validate
+from verify_device_completion import EXPECTED, MARKER, validate
 
 GROUPS = json.loads(MANIFEST.read_text(encoding="utf-8"))["groups"]
 FILES = ("app.apk", "test.apk", "build-timing.log")
@@ -89,6 +90,44 @@ def aggregate(root, results, env=os.environ):
         raise ValueError("incomplete device coverage")
     return total
 
+def prepare_pr(root, results, out, env=os.environ):
+    if env.get("GITHUB_EVENT_NAME") != "pull_request":
+        raise ValueError("PR-only preparation is forbidden for main or manual acceptance")
+    pair = verify_pair(root, env)
+    if aggregate(root, results, env) != len(EXPECTED):
+        raise ValueError("incomplete partition coverage")
+    # A failed reference cannot be replaced using this function outside a PR.
+    out.mkdir()
+    name = "Al-Tamam-V8-Phase93-acceptance-debug.apk"
+    shutil.copyfile(root/"app.apk", out/name)
+    if digest(out/name) != pair["sha256"]["app.apk"]:
+        raise ValueError("final APK digest mismatch")
+    (out/"SOURCE_COMMIT.txt").write_text(pair["source"]+"\n", encoding="utf-8")
+    (out/"SHA256SUMS.txt").write_text(pair["sha256"]["app.apk"]+"  "+name+"\n", encoding="utf-8")
+    return pair
+
+def summarize(root, results, env=os.environ):
+    total = aggregate(root, results, env)
+    pair = verify_pair(root, env)
+    durations = {}
+    for name in GROUPS:
+        log = read_log(results/f"altamam-shard-{pair['attempt']}-{name}"/"instrumentation.log").decode("utf-8")
+        durations[name] = sum(int(match.group(3)) for line in log.splitlines()
+                              if (match := MARKER.fullmatch(line)) and match.group(1) == "PASS")
+    mode = "parallel-pr" if env.get("GITHUB_EVENT_NAME") == "pull_request" else "parallel-plus-full-reference"
+    report = dict(pair, mode=mode, coverage=total, partition_check_ms=durations,
+                  longest_partition_check_ms=max(durations.values()),
+                  sum_partition_check_ms=sum(durations.values()))
+    print("CI_PARALLEL_SUMMARY "+json.dumps(report, sort_keys=True))
+    if env.get("GITHUB_STEP_SUMMARY"):
+        with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+            out.write(f"\n## Device acceptance ({mode})\n\nCoverage: {total}/{len(EXPECTED)}\n\n")
+            out.write("| Partition | Check time (seconds) |\n|---|---:|\n")
+            for name, ms in durations.items():
+                out.write(f"| {name} | {ms/1000:.3f} |\n")
+            out.write("\nTimes exclude setup, queue, transfer and build; not total wall time.\n")
+    return report
+
 if __name__ == "__main__":
     try:
         mode, *args = sys.argv[1:]
@@ -101,6 +140,10 @@ if __name__ == "__main__":
             record(Path(args[0]), args[1], Path(args[2]), Path(args[3]))
         elif mode == "aggregate" and len(args) == 2:
             print(f"PASS: independent device coverage {aggregate(Path(args[0]), Path(args[1]))}/15")
+        elif mode == "prepare-pr" and len(args) == 3:
+            prepare_pr(Path(args[0]), Path(args[1]), Path(args[2]))
+        elif mode == "summarize" and len(args) == 2:
+            summarize(Path(args[0]), Path(args[1]))
         else:
             raise ValueError("invalid arguments")
     except (OSError, ValueError, KeyError, TypeError, IndexError) as error:

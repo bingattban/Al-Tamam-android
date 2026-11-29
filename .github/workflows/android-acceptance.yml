@@ -140,6 +140,7 @@ jobs:
           name: altamam-input-${{ github.run_attempt }}
           path: ${{ runner.temp }}/altamam-build-input
       - name: Identify emulator cache scope
+        if: ${{ github.event_name != 'pull_request' }}
         id: sdk-scope
         run: |
           test -n "$ANDROID_HOME"
@@ -148,7 +149,7 @@ jobs:
           printf 'image=%s\n' "${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
       - name: Restore immutable emulator packages
         id: sdk-cache
-        if: ${{ inputs.cold_sdk != true && steps.sdk-scope.outputs.image != 'unknown' }}
+        if: ${{ github.event_name != 'pull_request' && inputs.cold_sdk != true && steps.sdk-scope.outputs.image != 'unknown' }}
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: |
@@ -156,6 +157,7 @@ jobs:
             ${{ steps.sdk-scope.outputs.root }}/system-images/android-35/google_apis/x86_64
           key: altamam-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk-scope.outputs.image }}-${{ hashFiles('tests/prepare_android_sdk.sh') }}
       - name: Android build, lint and isolated instrumentation
+        if: ${{ github.event_name != 'pull_request' }}
         env:
           CI_PREBUILT_DIR: ${{ runner.temp }}/altamam-build-input
           CI_GRADLE_PROFILE: ${{ inputs.gradle_profile || 'auto' }}
@@ -167,6 +169,7 @@ jobs:
           TIMEFORMAT='CI_TIMING android-total %3R seconds'
           { time bash tests/run_android_ci.sh; } 2>&1 | tee "$RUNNER_TEMP/altamam-ci-timing.log"
       - name: Record comparable acceptance timing
+        if: ${{ github.event_name != 'pull_request' }}
         env:
           CI_GRADLE_PROFILE: ${{ inputs.gradle_profile || 'auto' }}
           CI_TIMING_EXECUTION_MODE: prebuilt-device
@@ -175,12 +178,6 @@ jobs:
           CI_SDK_CACHE_HIT: ${{ steps.sdk-cache.outputs.cache-hit }}
         run: python3 tests/ci_timing_report.py "$RUNNER_TEMP/altamam-ci-timing.log"
 
-      - name: Verify exact tested APK and checksum
-        run: |
-          cd "$RUNNER_TEMP/altamam-test-artifact"
-          sha256sum -c SHA256SUMS.txt
-          test -s Al-Tamam-V8-Phase93-acceptance-debug.apk
-          test "$(cat SOURCE_COMMIT.txt)" = "$GITHUB_SHA"
       - name: Require both sibling acceptance jobs in the current attempt
         env:
           GH_TOKEN: ${{ github.token }}
@@ -194,7 +191,19 @@ jobs:
       - name: Verify all independent device evidence before publication
         run: |
           python3 tests/ci_parallel_evidence.py aggregate "$RUNNER_TEMP/altamam-build-input" "$RUNNER_TEMP/altamam-shard-results"
-          cmp "$RUNNER_TEMP/altamam-build-input/app.apk" "$RUNNER_TEMP/altamam-test-artifact/Al-Tamam-V8-Phase93-acceptance-debug.apk"
+      - name: Prepare tested APK from verified PR evidence
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          python3 tests/ci_parallel_evidence.py prepare-pr "$RUNNER_TEMP/altamam-build-input" "$RUNNER_TEMP/altamam-shard-results" "$RUNNER_TEMP/altamam-test-artifact"
+      - name: Verify exact tested APK and checksum
+        run: |
+          cd "$RUNNER_TEMP/altamam-test-artifact"
+          sha256sum -c SHA256SUMS.txt
+          test -s Al-Tamam-V8-Phase93-acceptance-debug.apk
+          test "$(cat SOURCE_COMMIT.txt)" = "$GITHUB_SHA"
+          cmp "$RUNNER_TEMP/altamam-build-input/app.apk" Al-Tamam-V8-Phase93-acceptance-debug.apk
+      - name: Record aggregate device timing and coverage
+        run: python3 tests/ci_parallel_evidence.py summarize "$RUNNER_TEMP/altamam-build-input" "$RUNNER_TEMP/altamam-shard-results"
       - name: Publish test APK only after all gates succeed
         if: ${{ success() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
