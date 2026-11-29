@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import sys
 from ci_device_partitions import MANIFEST, partition
 from verify_device_completion import validate
@@ -51,12 +50,23 @@ def shard_log(text, name):
         raise ValueError("device failure marker")
     return validate(text, GROUPS[name])
 
+def read_log(path):
+    # Read one immutable byte snapshot for validation and its SHA-256.
+    if not path.is_file() or path.is_symlink() or not 0 < path.stat().st_size <= 16*1024*1024:
+        raise ValueError("invalid device log")
+    with path.open("rb") as stream:
+        data = stream.read(16*1024*1024+1)
+    if not 0 < len(data) <= 16*1024*1024:
+        raise ValueError("invalid device log length")
+    return data
+
 def record(root, name, log, out, env=os.environ):
     pair = verify_pair(root, env)
-    count = shard_log(log.read_text(encoding="utf-8"), name)
+    data = read_log(log)
+    count = shard_log(data.decode("utf-8"), name)
     out.mkdir()
-    shutil.copyfile(log, out/"instrumentation.log")
-    payload = dict(pair, partition=name, count=count, log_sha256=digest(out/"instrumentation.log"))
+    (out/"instrumentation.log").write_bytes(data)
+    payload = dict(pair, partition=name, count=count, log_sha256=hashlib.sha256(data).hexdigest())
     (out/"evidence.json").write_text(json.dumps(payload, sort_keys=True)+"\n", encoding="utf-8")
 
 def aggregate(root, results, env=os.environ):
@@ -69,8 +79,9 @@ def aggregate(root, results, env=os.environ):
     for name in GROUPS:
         folder = results/f"altamam-shard-{pair['attempt']}-{name}"
         log = folder/"instrumentation.log"
-        count = shard_log(log.read_text(encoding="utf-8"), name)
-        payload = dict(pair, partition=name, count=count, log_sha256=digest(log))
+        data = read_log(log)
+        count = shard_log(data.decode("utf-8"), name)
+        payload = dict(pair, partition=name, count=count, log_sha256=hashlib.sha256(data).hexdigest())
         if json.loads((folder/"evidence.json").read_text(encoding="utf-8")) != payload:
             raise ValueError("partition evidence identity mismatch")
         total += count

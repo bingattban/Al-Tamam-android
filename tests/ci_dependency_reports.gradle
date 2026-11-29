@@ -1,0 +1,12 @@
+// CI-only Gradle 9.6.1 dependency report task. Same built-in report implementation,
+// exactly the four acceptance configurations; no compilation or assembly here.
+import org.gradle.api.tasks.diagnostics.DependencyReportTask
+
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.project(':app')
+    def names = ['debugCompileClasspath', 'debugRuntimeClasspath',
+                 'debugAndroidTestCompileClasspath', 'debugAndroidTestRuntimeClasspath']
+    app.tasks.register('ciAcceptanceDependencies', DependencyReportTask) { report ->
+        report.setConfigurations(names.collect { app.configurations.getByName(it) } as Set)
+    }
+}
