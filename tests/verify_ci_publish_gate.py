@@ -1,0 +1,43 @@
+"""Static regression checks for the CI dependency gate; not a CI execution."""
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class CiPublishGateTests(unittest.TestCase):
+    def setUp(self):
+        self.workflow = (ROOT / '.github/workflows/android-acceptance.yml').read_text()
+        self.script = (ROOT / 'tests/run_android_ci.sh').read_text()
+
+    def test_parallel_gates_and_required_publish_dependencies(self):
+        core = self.workflow.split('  android-core:\n', 1)[1].split('  postgres-acceptance:\n', 1)[0]
+        cloud = self.workflow.split('  postgres-acceptance:\n', 1)[1].split('  android-test-apk:\n', 1)[0]
+        final = self.workflow.split('  android-test-apk:\n', 1)[1]
+        self.assertIn('bash tests/run_f_phase_checks.sh', core)
+        self.assertNotIn('needs:', core + cloud)
+        self.assertIn('uses: ./.github/workflows/cloud-acceptance.yml', cloud)
+        self.assertIn('needs: [android-core, postgres-acceptance]', final)
+        self.assertIn('if: ${{ success() }}', final)
+        self.assertEqual(self.workflow.count('actions/upload-artifact@'), 1)
+        self.assertNotIn('upload-artifact', core + cloud)
+        self.assertLess(final.index('bash tests/run_android_ci.sh'), final.index('sha256sum -c SHA256SUMS.txt'))
+        self.assertLess(final.index('sha256sum -c SHA256SUMS.txt'), final.index('actions/upload-artifact@'))
+
+    def test_no_failure_bypass_or_privileged_trigger(self):
+        for text in ('continue-on-error', 'always()', 'pull_request_target', 'secrets.', 'permissions: write-all'):
+            self.assertNotIn(text, self.workflow)
+        self.assertIn('permissions:\n  contents: read', self.workflow)
+        self.assertEqual(self.workflow.count('persist-credentials: false'), 2)
+        self.assertIn('pull_request:', self.workflow)
+        self.assertIn('workflow_dispatch:', self.workflow)
+
+    def test_device_success_required_before_artifact_creation(self):
+        for marker in ("grep -Fc 'PASS: fresh V8, corruption preservation'", "grep -Ec '^INSTRUMENTATION_CODE: -1[[:space:]]*$'", 'INSTRUMENTATION_ABORTED', 'Stale artifact directory forbidden'):
+            self.assertIn(marker, self.script)
+            self.assertLess(self.script.index(marker), self.script.index('cp "$app" "$out/'))
+        self.assertIn('sha256sum Al-Tamam-V8-Phase92-acceptance-debug.apk > SHA256SUMS.txt', self.script)
+
+
+if __name__ == '__main__':
+    unittest.main()

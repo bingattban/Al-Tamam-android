@@ -1,0 +1,189 @@
+package com.altamam.app.security
+
+import java.util.UUID
+
+/** Disconnected worker-thread auth coordinator. No database writes, UI activation or token storage.
+ * A server-confirmed identity is not an authorization decision; membership/session checks remain server-side.
+ */
+internal class CloudAuthAdapter(
+    private val config: CloudServerConfig.HostedConfig,
+    private val elapsedMs: () -> Long,
+    private val send: (CloudServerConfig.AuthRequest, ByteArray?) -> CloudAuthTransport.Result =
+        CloudAuthTransport()::execute
+) {
+    enum class Failure { BUSY, INVALID_INPUT, NO_SESSION, TRANSPORT, INVALID_RESPONSE, IDENTITY_MISMATCH, EXPIRED, CANCELLED }
+    sealed interface Result {
+        data class Confirmed(val userId: UUID) : Result
+        data object RemoteLogoutAccepted : Result
+        data class Rejected(val reason: Failure, val transport: CloudAuthTransport.Failure? = null, val status: Int? = null) : Result
+    }
+    private class Ticket(val previous: CloudSessionPreflight.Candidate?, val verifiedAt: Long?) { var cancelled = false }
+    private var activeVerifiedAt: Long? = null
+    private var active: CloudSessionPreflight.Candidate? = null
+    private var pending: Ticket? = null
+
+    @Synchronized private fun begin(): Ticket? {
+        if (pending != null) return null
+        return Ticket(active, activeVerifiedAt).also { pending = it; active = null; activeVerifiedAt = null }
+    }
+    @Synchronized private fun finish(ticket: Ticket, next: CloudSessionPreflight.Candidate?, result: Result, verifiedAt: Long? = null): Result {
+        check(pending === ticket)
+        pending = null
+        if (ticket.cancelled) return Result.Rejected(Failure.CANCELLED)
+        if (next != null) {
+            val now = elapsedMs()
+            if (verifiedAt == null || now < verifiedAt || !next.usableAt(now)) return Result.Rejected(Failure.EXPIRED)
+            activeVerifiedAt = now
+        }
+        active = next
+        return result
+    }
+    @Synchronized private fun cancelled(ticket: Ticket): Boolean = pending !== ticket || ticket.cancelled
+
+    /** Immediately invalidate local state, including any in-flight reply. No remote revocation claim. */
+    @Synchronized fun clear() { active = null; activeVerifiedAt = null; pending?.cancelled = true }
+    /** Cached identity for diagnostics only. Never use it to authorize a cloud operation. */
+    @Synchronized fun confirmedUser(): UUID? {
+        val now = elapsedMs()
+        val verified = activeVerifiedAt ?: return null
+        if (now < verified) { clear(); return null }
+        return active?.takeIf { it.usableAt(now) }?.userId
+    }
+
+    /** Fresh identity check before future gateway use. No refresh, retries or token exposure.
+     * A successful /user response proves identity only; the gateway must still validate
+     * live session, membership and operation permissions within the server transaction.
+     */
+    fun revalidate(): Result {
+        val ticket = begin() ?: return Result.Rejected(Failure.BUSY)
+        val old = ticket.previous ?: return finish(ticket, null, Result.Rejected(Failure.NO_SESSION))
+        val start = elapsedMs()
+        if (ticket.verifiedAt == null || start < ticket.verifiedAt || !old.usableAt(start)) {
+            return finish(ticket, null, Result.Rejected(Failure.EXPIRED))
+        }
+        var verifiedAt: Long? = null
+        val result = try {
+            val request = requireNotNull(config.authRequest(CloudServerConfig.AuthRoute.CURRENT_USER, old.accessToken))
+            if (cancelled(ticket)) Result.Rejected(Failure.CANCELLED)
+            else when (val reply = send(request, null)) {
+                is CloudAuthTransport.Result.Rejected -> rejected(reply)
+                is CloudAuthTransport.Result.Reply -> {
+                    val matches = try { reply.status == 200 && CloudSessionPreflight.matchesCurrentUser(reply.json, old) }
+                        finally { reply.json.fill(0) }
+                    val received = elapsedMs()
+                    if (!matches) Result.Rejected(Failure.IDENTITY_MISMATCH)
+                    else if (received < start || !old.usableAt(received)) Result.Rejected(Failure.EXPIRED)
+                    else { verifiedAt = received; Result.Confirmed(old.userId) }
+                }
+            }
+        } catch (_: Exception) { Result.Rejected(Failure.INVALID_RESPONSE) }
+        return finish(ticket, old.takeIf { result is Result.Confirmed }, result, verifiedAt)
+    }
+
+    fun login(username: String, password: String): Result {
+        val email = CloudProvisioningPolicy.candidateEmail(username) ?: return Result.Rejected(Failure.INVALID_INPUT)
+        if (password.isEmpty() || password.length > SecurityUtils.MAX_PASSWORD_LENGTH) return Result.Rejected(Failure.INVALID_INPUT)
+        val body = jsonBody("email" to email, "password" to password) ?: return Result.Rejected(Failure.INVALID_INPUT)
+        val ticket = begin() ?: run { body.fill(0); return Result.Rejected(Failure.BUSY) }
+        return authenticate(ticket, CloudServerConfig.AuthRoute.PASSWORD, body, email, null)
+    }
+    fun refresh(): Result {
+        val ticket = begin() ?: return Result.Rejected(Failure.BUSY)
+        val old = ticket.previous ?: return finish(ticket, null, Result.Rejected(Failure.NO_SESSION))
+        if (ticket.verifiedAt == null || elapsedMs() < ticket.verifiedAt) return finish(ticket, null, Result.Rejected(Failure.EXPIRED))
+        val body = jsonBody("refresh_token" to old.refreshToken)
+            ?: return finish(ticket, null, Result.Rejected(Failure.INVALID_INPUT))
+        return authenticate(ticket, CloudServerConfig.AuthRoute.REFRESH, body, old.email, old.userId)
+    }
+    /** Local invalidation always precedes network I/O. A failed request does not restore the session.
+     * An accepted logout revokes refresh capability for this session, not every issued access token.
+     */
+    fun logout(): Result {
+        val ticket = synchronized(this) {
+            if (pending != null) {
+                clear()
+                return Result.Rejected(Failure.BUSY)
+            }
+            begin() ?: error("Unexpected pending operation")
+        }
+        val old = ticket.previous ?: return finish(ticket, null, Result.Rejected(Failure.NO_SESSION))
+        val now = elapsedMs()
+        if (ticket.verifiedAt == null || now < ticket.verifiedAt || !old.usableAt(now)) return finish(ticket, null, Result.Rejected(Failure.EXPIRED))
+        val result = try {
+            val request = requireNotNull(config.authRequest(CloudServerConfig.AuthRoute.LOCAL_LOGOUT, old.accessToken))
+            if (cancelled(ticket)) Result.Rejected(Failure.CANCELLED)
+            else when (val reply = send(request, null)) {
+                is CloudAuthTransport.Result.Rejected -> rejected(reply)
+                is CloudAuthTransport.Result.Reply -> try {
+                    if (reply.status == 204 && reply.json.isEmpty()) Result.RemoteLogoutAccepted
+                    else Result.Rejected(Failure.INVALID_RESPONSE)
+                } finally { reply.json.fill(0) }
+            }
+        } catch (_: Exception) { Result.Rejected(Failure.INVALID_RESPONSE) }
+        return finish(ticket, null, result)
+    }
+    private fun authenticate(ticket: Ticket, route: CloudServerConfig.AuthRoute, body: ByteArray,
+                             email: String, expectedId: UUID?): Result {
+        var next: CloudSessionPreflight.Candidate? = null
+        var verifiedAt: Long? = null
+        val result = try {
+            val start = elapsedMs()
+            val request = requireNotNull(config.authRequest(route))
+            if (cancelled(ticket)) Result.Rejected(Failure.CANCELLED)
+            else when (val reply = send(request, body)) {
+                is CloudAuthTransport.Result.Rejected -> rejected(reply)
+                is CloudAuthTransport.Result.Reply -> {
+                    val candidate = try {
+                        if (reply.status == 200) CloudSessionPreflight.parseSession(reply.json, email, start, elapsedMs(), expectedId) else null
+                    } finally { reply.json.fill(0) }
+                    if (candidate == null) Result.Rejected(Failure.INVALID_RESPONSE)
+                    else if (cancelled(ticket)) Result.Rejected(Failure.CANCELLED)
+                    else if (!candidate.usableAt(elapsedMs())) Result.Rejected(Failure.EXPIRED)
+                    else {
+                        val verifyStart = elapsedMs()
+                        when (val user = send(requireNotNull(config.authRequest(CloudServerConfig.AuthRoute.CURRENT_USER, candidate.accessToken)), null)) {
+                            is CloudAuthTransport.Result.Rejected -> rejected(user)
+                            is CloudAuthTransport.Result.Reply -> {
+                                val matches = try { user.status == 200 && CloudSessionPreflight.matchesCurrentUser(user.json, candidate) }
+                                    finally { user.json.fill(0) }
+                                val received = elapsedMs()
+                                if (!matches) Result.Rejected(Failure.IDENTITY_MISMATCH)
+                                else if (received < verifyStart || !candidate.usableAt(received)) Result.Rejected(Failure.EXPIRED)
+                                else { next = candidate; verifiedAt = received; Result.Confirmed(candidate.userId) }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) { Result.Rejected(Failure.INVALID_RESPONSE) }
+        finally { body.fill(0) }
+        return finish(ticket, next, result, verifiedAt)
+    }
+    private fun rejected(reply: CloudAuthTransport.Result.Rejected) = Result.Rejected(Failure.TRANSPORT, reply.reason, reply.status)
+
+    private fun jsonBody(vararg fields: Pair<String, String>): ByteArray? {
+        fun quote(value: String): String? {
+            val out = StringBuilder("\"")
+            var i = 0
+            while (i < value.length) {
+                val c = value[i++]
+                when {
+                    c == '"' || c == '\\' -> out.append('\\').append(c)
+                    c.code < 32 -> out.append("\\u").append(c.code.toString(16).padStart(4, '0'))
+                    Character.isHighSurrogate(c) -> {
+                        if (i >= value.length || !Character.isLowSurrogate(value[i])) return null
+                        out.append(c).append(value[i++])
+                    }
+                    Character.isLowSurrogate(c) -> return null
+                    else -> out.append(c)
+                }
+            }
+            return out.append('"').toString()
+        }
+        val pairs = mutableListOf<String>()
+        for ((name, value) in fields) pairs += "\"$name\":" + (quote(value) ?: return null)
+        return pairs.joinToString(",", "{", "}").toByteArray(Charsets.UTF_8).let {
+            if (it.size in 1..CloudAuthTransport.MAX_REQUEST_BYTES) it else { it.fill(0); null }
+        }
+    }
+}

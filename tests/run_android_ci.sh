@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# CI only: disposable Android emulator and isolated debug application.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${ANDROID_HOME:?Android SDK required}"
+: "${RUNNER_TEMP:?Use an isolated CI runner}"
+[[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true ]] || { echo 'CI only'; exit 2; }
+[[ ! -e release.properties && ! -L release.properties ]] || { echo 'Release signing configuration forbidden'; exit 2; }
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+# Install exact compile SDK and a disposable x86_64 emulator image.
+(set +o pipefail; yes | sdkmanager --licenses >/dev/null)
+sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+[[ -e /dev/kvm ]] || { echo 'KVM unavailable; device acceptance not run'; exit 2; }
+sudo chmod 666 /dev/kvm
+# First compile, lint and assemble the disposable test pair. No artifact published yet.
+bash tests/run_android_build_checks.sh debug
+app=app/build/outputs/apk/debug/app-debug.apk
+test=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+[[ -s "$app" && -s "$test" ]]
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$app"
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$test"
+"$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$app" | grep -F "package: name='com.altamam.app.acceptance'" >/dev/null
+"$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$test" | grep -F "package: name='com.altamam.app.acceptance.test'" >/dev/null
+export ANDROID_AVD_HOME="$RUNNER_TEMP/altamam-avd"
+mkdir -p "$ANDROID_AVD_HOME"
+printf 'no\n' | avdmanager create avd -n altamam-ci -k 'system-images;android-35;google_apis;x86_64' --force
+emulator -avd altamam-ci -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -accel on -port 5554 > "$RUNNER_TEMP/altamam-emulator.log" 2>&1 &
+emulator_pid=$!
+export ANDROID_SERIAL=emulator-5554
+trap 'adb emu kill >/dev/null 2>&1 || true; kill "$emulator_pid" 2>/dev/null || true' EXIT
+timeout 180 adb wait-for-device
+booted=false
+for _ in $(seq 1 90); do
+    if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then booted=true; break; fi
+    kill -0 "$emulator_pid" || exit 1
+    sleep 5
+done
+[[ "$booted" == true ]]
+adb shell input keyevent 82
+adb install "$app"
+adb install "$test"
+log="$RUNNER_TEMP/altamam-instrumentation.log"
+timeout 600 adb shell am instrument -w -r com.altamam.app.acceptance.test/com.altamam.app.FoundationInstrumentation | tee "$log"
+# am instrument may return 0 even if assertions fail: require explicit success.
+[[ $(grep -Fc 'PASS: fresh V8, corruption preservation' "$log" || true) == 1 ]]
+[[ $(grep -Ec '^INSTRUMENTATION_CODE: -1[[:space:]]*$' "$log" || true) == 1 ]]
+if grep -Eq 'FAIL:|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED' "$log"; then exit 1; fi
+# Only expose a signed, isolated APK after real device checks passed.
+out="$RUNNER_TEMP/altamam-test-artifact"
+[[ ! -e "$out" && ! -L "$out" ]] || { echo 'Stale artifact directory forbidden'; exit 2; }
+mkdir "$out"
+cp "$app" "$out/Al-Tamam-V8-Phase92-acceptance-debug.apk"
+(cd "$out" && sha256sum Al-Tamam-V8-Phase92-acceptance-debug.apk > SHA256SUMS.txt)
+echo 'PASS: isolated Android acceptance and APK signature'

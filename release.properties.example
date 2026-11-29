@@ -1,0 +1,6 @@
+# For local signing only. Do not commit a real release.properties or keystore.
+# Keep the original signing key from the previous signed release for app updates.
+storeFile=release.keystore
+storePassword=SET_LOCALLY_DO_NOT_COMMIT
+keyAlias=SET_LOCALLY
+keyPassword=SET_LOCALLY_DO_NOT_COMMIT
