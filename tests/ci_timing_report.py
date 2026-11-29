@@ -42,6 +42,7 @@ def collect(log, env):
         "cold_gradle": env.get("CI_COLD_GRADLE", "false"),
         "cold_sdk": env.get("CI_COLD_SDK", "false"),
         "sdk_cache_hit": env.get("CI_SDK_CACHE_HIT", ""),
+        "sdk_package_origin": env.get("CI_SDK_PACKAGE_ORIGIN", "unrecorded"),
         "sdk_versions": [line for line in log.splitlines() if line.startswith("CI_SDK_VERSION ")],
         "timings_seconds": timings,
     }
@@ -50,12 +51,13 @@ def compare(records):
     if len(records) < 3:
         raise ValueError("at least three independent successful runs required")
     fields = ("source", "execution_mode", "dependency_report_mode", "runner_os", "runner_arch", "image", "requested_profile",
-              "actual_profile", "logical_cpus", "configuration_cache_mode", "offline_after_reports", "cold_gradle", "cold_sdk", "sdk_cache_hit", "sdk_versions")
+              "actual_profile", "logical_cpus", "configuration_cache_mode", "offline_after_reports", "cold_gradle", "cold_sdk", "sdk_cache_hit", "sdk_package_origin", "sdk_versions")
     reference = records[0]
     if not re.fullmatch(r"[0-9a-f]{40}", reference["source"]) or reference["image"] == "unknown":
         raise ValueError("source or runner image missing")
     identities = {(record["run"], record["attempt"]) for record in records}
-    if len(identities) != len(records) or any(not run or not attempt for run, attempt in identities):
+    if (len(identities) != len(records) or len({run for run, _ in identities}) != len(records)
+            or any(not run.isdecimal() or not attempt.isdecimal() for run, attempt in identities)):
         raise ValueError("duplicate or missing run identity")
     if any(any(record[key] != reference[key] for key in fields) for record in records[1:]):
         raise ValueError("incomparable source, image, profile, cache mode or SDK revisions")
