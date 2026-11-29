@@ -39,7 +39,7 @@ class OverlapContract(unittest.TestCase):
         for before, after in (
             ("emulator -avd altamam-ci", "time bash tests/run_android_build_checks.sh debug"),
             ("trap cleanup_emulator EXIT", "time bash tests/run_android_build_checks.sh debug"),
-            ("time bash tests/run_android_build_checks.sh debug", 'wait "$boot_pid"'),
+            ("time bash tests/run_android_build_checks.sh debug", 'wait "$boot_pid"\nboot_pid='),
             ('wait "$boot_pid"\nboot_pid=', 'adb install "$app"'),
             ('apksigner" verify "$test"', 'adb install "$app"'),
             ('aapt" dump badging "$test"', 'adb install "$test"'),
