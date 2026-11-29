@@ -1183,3 +1183,8 @@ CI-01/02/03 — قياس الزمن، تشغيل بوابات القبول با�
 - منع نشر APK حتى نجاح بوابتي المضيف وPostgreSQL في محاولة التشغيل نفسها؛ لا يوجد رفع وسيط. عند إعادة التشغيل يلزم Re-run all jobs.
 - تخزين تبعيات Gradle وWrapper فقط من حيث نتائج القبول؛ تعطيل build/configuration cache للمهام في CI وإتاحة تشغيل cold_cache للمقارنة.
 - حالة الاعتماد: بانتظار نجاح GitHub Actions؛ لا دمج قبل النجاح. فشل instrumentation السابق في المرحلة 93 يحتاج تشخيصا مستقلا؛ لم يتم تخفيف أي تحقق.
+
+[CI-01–03 follow-up | Phase 94]
+- Run 46292123587: Android Core, PostgreSQL, compile, lint and APK assembly succeeded; real instrumentation failed with IllegalStateException: Check failed (145.727 seconds). No APK published.
+- Added named START/PASS checkpoints and elapsed time for all 15 instrumentation groups, with failing source frames and unchanged failure result. Added regression checks for inventory, order, isolation and fail-closed behavior.
+- Root assertion not identifiable from the previous log; no speculative change to application behavior or assertion. Diagnosis remains open until a new device run supplies the failing location or completes successfully.
