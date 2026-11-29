@@ -7,10 +7,10 @@ cd "$(dirname "$0")/.."
 [[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true ]] || { echo 'CI only'; exit 2; }
 [[ ! -e release.properties && ! -L release.properties ]] || { echo 'Release signing configuration forbidden'; exit 2; }
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-# Install exact compile SDK and a disposable x86_64 emulator image.
-(set +o pipefail; yes | sdkmanager --licenses >/dev/null)
+# Check installed SDK packages before contacting the package repository.
+# A fresh disposable AVD is still created on every run.
 TIMEFORMAT='CI_TIMING android-sdk-install %3R seconds'
-time sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+time bash tests/prepare_android_sdk.sh
 [[ -e /dev/kvm ]] || { echo 'KVM unavailable; device acceptance not run'; exit 2; }
 sudo chmod 666 /dev/kvm
 # CI-09: boot the same fresh emulator while Gradle performs build checks.
@@ -69,6 +69,8 @@ time timeout 600 adb shell am instrument -w -r com.altamam.app.acceptance.test/c
 [[ $(grep -Fc 'PASS: fresh V8, corruption preservation' "$log" || true) == 1 ]]
 [[ $(grep -Ec '^INSTRUMENTATION_CODE: -1[[:space:]]*$' "$log" || true) == 1 ]]
 if grep -Eq 'FAIL:|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED' "$log"; then exit 1; fi
+# Require evidence of every named check, once and in the registered order.
+python3 tests/verify_device_completion.py "$log"
 # Only expose a signed, isolated APK after real device checks passed.
 out="$RUNNER_TEMP/altamam-test-artifact"
 [[ ! -e "$out" && ! -L "$out" ]] || { echo 'Stale artifact directory forbidden'; exit 2; }
