@@ -7,6 +7,26 @@ cd "$(dirname "$0")/.."
 [[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true ]] || { echo 'CI only'; exit 2; }
 [[ ! -e release.properties && ! -L release.properties ]] || { echo 'Release signing configuration forbidden'; exit 2; }
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+partition_name="${CI_DEVICE_PARTITION:-full}"
+case "$partition_name" in full|attendance|repository|foundation) ;; *) exit 2 ;; esac
+[[ "$partition_name" == full || -n "${CI_PREBUILT_DIR:-}" ]] || exit 2
+# The downloaded pair belongs to this attempt. Hash validation does not need
+# the Android SDK; overlap it with SDK preparation, without accepting it early.
+pair_pid=''
+cleanup_pair() {
+    if [[ -n "$pair_pid" ]]; then
+        kill "$pair_pid" 2>/dev/null || true
+        wait "$pair_pid" 2>/dev/null || true
+    fi
+}
+trap cleanup_pair EXIT
+if [[ -n "${CI_PREBUILT_DIR:-}" ]]; then
+    (
+        TIMEFORMAT='CI_TIMING apk-pair-verify %3R seconds'
+        time python3 tests/ci_parallel_evidence.py verify-pair "$CI_PREBUILT_DIR"
+    ) &
+    pair_pid=$!
+fi
 # Check installed SDK packages before contacting the package repository.
 # A fresh disposable AVD is still created on every run.
 TIMEFORMAT='CI_TIMING android-sdk-install %3R seconds'
@@ -22,6 +42,7 @@ emulator_pid=$!
 export ANDROID_SERIAL=emulator-5554
 boot_pid=''
 cleanup_emulator() {
+    cleanup_pair
     if [[ -n "$boot_pid" ]]; then kill "$boot_pid" 2>/dev/null || true; fi
     timeout 15 adb emu kill >/dev/null 2>&1 || true
     kill "$emulator_pid" 2>/dev/null || true
@@ -36,18 +57,29 @@ booted=false
 for _ in $(seq 1 90); do
     if [[ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then booted=true; break; fi
     kill -0 "$emulator_pid" || exit 1
-    sleep 5
+    # Keep all 90 original full probes and their 10s ADB timeout.
+    # During the original five-second pause, check responsive ADB once per
+    # second so a completed boot need not wait for the next full probe.
+    next_poll=$((SECONDS + 5))
+    while (( SECONDS < next_poll )); do
+        sleep 1
+        if (( SECONDS >= next_poll )); then break; fi
+        if [[ "$(timeout 1 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+            booted=true
+            break 2
+        fi
+        kill -0 "$emulator_pid" || exit 1
+    done
 done
 [[ "$booted" == true ]]
     )
 ) &
 boot_pid=$!
 # First compile, lint and assemble the disposable test pair. No artifact published yet.
-partition_name="${CI_DEVICE_PARTITION:-full}"
-case "$partition_name" in full|attendance|repository|foundation) ;; *) exit 2 ;; esac
-[[ "$partition_name" == full || -n "${CI_PREBUILT_DIR:-}" ]] || exit 2
 if [[ -n "${CI_PREBUILT_DIR:-}" ]]; then
-    python3 tests/ci_parallel_evidence.py verify-pair "$CI_PREBUILT_DIR"
+    # The asynchronous digest check must finish successfully before use.
+    wait "$pair_pid"
+    pair_pid=''
     app="$CI_PREBUILT_DIR/app.apk"
     test="$CI_PREBUILT_DIR/test.apk"
     # Shared compile/lint timings belong to the one build job, not this device.
@@ -63,16 +95,27 @@ fi
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 app_digest=$(sha256sum "$app" | cut -d " " -f1)
+TIMEFORMAT='CI_TIMING apk-identity-signature %3R seconds'
+time (
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$app"
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$test"
 "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$app" | grep -F "package: name='com.altamam.app.acceptance'" >/dev/null
 "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$test" | grep -F "package: name='com.altamam.app.acceptance.test'" >/dev/null
+)
 # The isolated APK must be built and verified AND the emulator ready.
 wait "$boot_pid"
 boot_pid=''
 adb shell input keyevent 82
-adb install "$app"
-adb install "$test"
+# The verified APKs are installed exactly once, in the original order.
+# An explicit ADB success line is required as well as a successful exit.
+TIMEFORMAT='CI_TIMING apk-install-app %3R seconds'
+time install_output=$(adb install "$app")
+printf '%s\n' "$install_output"
+grep -Fxq 'Success' <<< "$(printf '%s' "$install_output" | tr -d '\r')"
+TIMEFORMAT='CI_TIMING apk-install-test %3R seconds'
+time install_output=$(adb install "$test")
+printf '%s\n' "$install_output"
+grep -Fxq 'Success' <<< "$(printf '%s' "$install_output" | tr -d '\r')"
 log="$RUNNER_TEMP/altamam-instrumentation.log"
 TIMEFORMAT='CI_TIMING instrumentation %3R seconds'
 instrumentation_args=()
