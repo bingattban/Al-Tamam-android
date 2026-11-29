@@ -59,6 +59,26 @@ fi
         self.assertIn(':app:assembleRelease', calls[5])
         self.assertTrue(all('-PsqlcipherProbe=false' in call for call in calls[1:]))
 
+    def test_debug_combines_compile_and_lint_but_preserves_assembly_gate(self):
+        proc, calls = self.run_gate('debug')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(calls), 7)
+        for index, config in enumerate(('debugCompileClasspath', 'debugRuntimeClasspath',
+                                        'debugAndroidTestCompileClasspath', 'debugAndroidTestRuntimeClasspath'), 1):
+            self.assertIn(config, calls[index])
+        self.assertIn(':app:compileDebugKotlin', calls[5])
+        self.assertIn(':app:lintDebug', calls[5])
+        self.assertIn(':app:assembleDebugAndroidTest', calls[6])
+        self.assertTrue(all('-PacceptanceSandbox=true' in call for call in calls[1:]))
+
+    def test_debug_lint_failure_never_assembles(self):
+        self.env['FAIL_LINT'] = '1'
+        proc, calls = self.run_gate('debug')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(len(calls), 6)
+        self.assertFalse(any(':app:assemble' in call for call in calls))
+        self.assertNotIn('Build commands passed', proc.stdout)
+
     def test_probe_remains_isolated(self):
         proc, calls = self.run_gate('probe')
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -82,6 +102,45 @@ fi
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(len(calls), 5)
         self.assertNotIn('Build commands passed', proc.stdout)
+
+    def prepare_plugin_failure(self, mode):
+        self.env.update(CI='true', GITHUB_ACTIONS='true', PLUGIN_FAILURE=mode)
+        original = (self.root / 'gradlew').read_text()
+        (self.root / 'gradlew').write_text(original + """
+if [[ "$*" == *:app:dependencies* && "$*" == *debugCompileClasspath* ]]; then
+    if [[ "$PLUGIN_FAILURE" == persistent || "$*" != *--refresh-dependencies* ]]; then
+        echo "could not resolve plugin artifact 'com.android.application:com.android.application.gradle.plugin:9.3.1'"
+        exit 1
+    fi
+fi
+""")
+
+    def test_ci_plugin_resolution_gets_one_refresh_then_full_build(self):
+        self.prepare_plugin_failure('transient')
+        proc, calls = self.run_gate('debug')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('CI_RECOVERY', proc.stderr)
+        self.assertEqual(sum('--refresh-dependencies' in c for c in calls), 1)
+        self.assertIn('debugCompileClasspath', calls[1])
+        self.assertIn('debugCompileClasspath', calls[2])
+        self.assertIn('debugAndroidTestRuntimeClasspath', calls[5])
+        self.assertIn(':app:lintDebug', calls[-2])
+        self.assertIn(':app:assembleDebugAndroidTest', calls[-1])
+
+    def test_ci_persistent_plugin_resolution_failure_blocks_build(self):
+        self.prepare_plugin_failure('persistent')
+        proc, calls = self.run_gate('debug')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(sum('--refresh-dependencies' in c for c in calls), 1)
+        self.assertFalse(any(':app:assemble' in c for c in calls))
+
+    def test_offline_plugin_failure_never_refreshes(self):
+        self.prepare_plugin_failure('persistent')
+        proc, calls = self.run_gate('debug', '--offline')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn('--refresh-dependencies', '\n'.join(calls))
 
     def test_signing_workspace_rejected(self):
         (self.root / 'release.properties').touch()

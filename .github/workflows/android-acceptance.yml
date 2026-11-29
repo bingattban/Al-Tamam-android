@@ -1,7 +1,9 @@
 name: Al-Tamam Integration and Test APK
 on:
   push:
-    branches: [main, 'test-phase*']
+    # PRs validate the proposed merge; pushes validate main after merge.
+    # Standalone development branches can use workflow_dispatch.
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
