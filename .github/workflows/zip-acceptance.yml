@@ -1,0 +1,63 @@
+name: Phase 91 archive acceptance
+on:
+  push:
+    branches: [test-phase91]
+    paths:
+      - 'Al-Tamam-V8-Phase91-GitHub-Ready.zip'
+permissions:
+  contents: read
+jobs:
+  android-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify and extract exact source archive
+        run: |
+          echo '207d1a401753b9a051e1c6d9cc365daab3f28c8d8d201b8a6d41f349914a5d15  Al-Tamam-V8-Phase91-GitHub-Ready.zip' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/altamam-source"
+          unzip -q 'Al-Tamam-V8-Phase91-GitHub-Ready.zip' -d "$RUNNER_TEMP/altamam-source"
+      - name: Host Python and Kotlin suites
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cd "$RUNNER_TEMP/altamam-source/Al-Tamam-V8-Phase91-GitHub-Ready"
+          java -version
+          kotlinc -version
+          bash tests/run_f_phase_checks.sh
+      - name: Android build, lint and isolated instrumentation
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cd "$RUNNER_TEMP/altamam-source/Al-Tamam-V8-Phase91-GitHub-Ready"
+          bash tests/run_android_ci.sh
+      - name: Publish test APK only after Android success
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Al-Tamam-Android-test-APK
+          path: ${{ runner.temp }}/altamam-test-artifact/
+          if-no-files-found: error
+          retention-days: 14
+  postgres-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify and extract exact source archive
+        run: |
+          echo '207d1a401753b9a051e1c6d9cc365daab3f28c8d8d201b8a6d41f349914a5d15  Al-Tamam-V8-Phase91-GitHub-Ready.zip' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/altamam-source"
+          unzip -q 'Al-Tamam-V8-Phase91-GitHub-Ready.zip' -d "$RUNNER_TEMP/altamam-source"
+      - name: Install isolated PostgreSQL prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-16 python3-psycopg
+      - name: Run real PostgreSQL acceptance
+        run: |
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          cd "$RUNNER_TEMP/altamam-source/Al-Tamam-V8-Phase91-GitHub-Ready"
+          bash tests/run_cloud_acceptance.sh /usr/bin/python3
