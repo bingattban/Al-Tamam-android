@@ -110,12 +110,20 @@ def summarize(root, results, env=os.environ):
     total = aggregate(root, results, env)
     pair = verify_pair(root, env)
     durations = {}
+    group_durations = {}
+    attendance_details = {}
     for name in GROUPS:
         log = read_log(results/f"altamam-shard-{pair['attempt']}-{name}"/"instrumentation.log").decode("utf-8")
-        durations[name] = sum(int(match.group(3)) for line in log.splitlines()
-                              if (match := MARKER.fullmatch(line)) and match.group(1) == "PASS")
+        measured = {match.group(2): int(match.group(3)) for line in log.splitlines()
+                    if (match := MARKER.fullmatch(line)) and match.group(1) == "PASS"}
+        group_durations.update(measured)
+        durations[name] = sum(measured.values())
+        if name == "attendance":
+            attendance_details = {match.group(1): int(match.group(2)) for line in log.splitlines()
+                                  if (match := re.fullmatch(r"CI_ATTENDANCE_TIMING: ([a-z-]+) \(([0-9]+)ms\)\s*", line))}
     mode = "parallel-pr" if env.get("GITHUB_EVENT_NAME") == "pull_request" else "parallel-plus-full-reference"
     report = dict(pair, mode=mode, coverage=total, partition_check_ms=durations,
+                  group_check_ms=group_durations, attendance_section_ms=attendance_details,
                   longest_partition_check_ms=max(durations.values()),
                   sum_partition_check_ms=sum(durations.values()))
     print("CI_PARALLEL_SUMMARY "+json.dumps(report, sort_keys=True))
@@ -125,6 +133,13 @@ def summarize(root, results, env=os.environ):
             out.write("| Partition | Check time (seconds) |\n|---|---:|\n")
             for name, ms in durations.items():
                 out.write(f"| {name} | {ms/1000:.3f} |\n")
+            out.write("\n| Device group | Seconds |\n|---|---:|\n")
+            for group, ms in sorted(group_durations.items(), key=lambda item: -item[1]):
+                out.write(f"| {group} | {ms/1000:.3f} |\n")
+            if attendance_details:
+                out.write("\n| Attendance scenario section | Seconds |\n|---|---:|\n")
+                for section, ms in sorted(attendance_details.items(), key=lambda item: -item[1]):
+                    out.write(f"| {section} | {ms/1000:.3f} |\n")
             out.write("\nTimes exclude setup, queue, transfer and build; not total wall time.\n")
     return report
 

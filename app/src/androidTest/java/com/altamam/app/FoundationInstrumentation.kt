@@ -31,8 +31,8 @@ class FoundationInstrumentation : Instrumentation() {
     private var selectedChecks: Set<String>? = null
     private val partitions = mapOf(
         "attendance" to setOf("RepositoryAttendanceChecks"),
-        "repository" to setOf("RepositoryFoundationChecks", "MandatoryAttendanceChecks", "MandatorySecondChecks", "MembershipInstrumentationChecks", "QuickAttendanceInstrumentationChecks", "PreLinkRequirementsChecks"),
-        "foundation" to setOf("exerciseFreshDatabase", "exerciseUpgrade", "ReminderMigrationChecks", "exerciseCorruptionPreservation", "exerciseArabicPdf", "exerciseBackupDirectoryDurability", "exerciseExcelXmlSecurity", "exerciseSyncKeyStore")
+        "repository" to setOf("RepositoryFoundationChecks", "MandatoryAttendanceChecks", "MandatorySecondChecks", "QuickAttendanceInstrumentationChecks", "PreLinkRequirementsChecks"),
+        "foundation" to setOf("exerciseFreshDatabase", "exerciseUpgrade", "ReminderMigrationChecks", "exerciseCorruptionPreservation", "MembershipInstrumentationChecks", "exerciseArabicPdf", "exerciseBackupDirectoryDurability", "exerciseExcelXmlSecurity", "exerciseSyncKeyStore")
     )
 
     // The acceptance APK contains only disposable synthetic data. Emit named checkpoints
@@ -69,7 +69,11 @@ class FoundationInstrumentation : Instrumentation() {
             runCheck("ReminderMigrationChecks") { ReminderMigrationChecks.run(targetContext) }
             runCheck("exerciseCorruptionPreservation") { exerciseCorruptionPreservation() }
             runCheck("RepositoryFoundationChecks") { RepositoryFoundationChecks.run(targetContext) }
-            runCheck("RepositoryAttendanceChecks") { RepositoryAttendanceChecks.run(targetContext) }
+            runCheck("RepositoryAttendanceChecks") {
+                RepositoryAttendanceChecks.run(targetContext) { name, elapsed ->
+                    sendStatus(1, Bundle().apply { putString("stream", "\nCI_ATTENDANCE_TIMING: $name (${elapsed}ms)\n") })
+                }
+            }
             runCheck("MandatoryAttendanceChecks") { MandatoryAttendanceChecks.run(targetContext) }
             runCheck("MandatorySecondChecks") { MandatorySecondChecks.run(targetContext) }
             runCheck("MembershipInstrumentationChecks") { MembershipInstrumentationChecks.run(targetContext) }
