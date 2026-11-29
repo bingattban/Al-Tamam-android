@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "scope": "Verified GitHub run_started_at to latest job completed_at; seven successful jobs each. head_sha is PR branch head, not synthetic checked-out merge SHA. Historical observations across different revisions, not a controlled comparison.",
+  "runs": [
+    {
+      "run": 46311654782,
+      "head_sha": "29bf7d92e25fe88d495912e93ec6addfd81d495d",
+      "event": "push",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs_success": 7,
+      "run_started_at": "2026-11-29T21:21:04Z",
+      "last_job_completed_at": "2026-11-29T21:28:36Z",
+      "elapsed_seconds": 452
+    },
+    {
+      "run": 46316509514,
+      "head_sha": "8bbc396613b6e6475f334ccc3e086fe46cfe6b3f",
+      "event": "push",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs_success": 7,
+      "run_started_at": "2026-11-29T22:12:49Z",
+      "last_job_completed_at": "2026-11-29T22:20:23Z",
+      "elapsed_seconds": 454
+    },
+    {
+      "run": 46317629156,
+      "head_sha": "858268d8f9de2b9dbd77400ebea0a66fd711110e",
+      "event": "push",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs_success": 7,
+      "run_started_at": "2026-11-29T22:24:42Z",
+      "last_job_completed_at": "2026-11-29T22:32:19Z",
+      "elapsed_seconds": 457
+    },
+    {
+      "run": 46318650487,
+      "head_sha": "235fd7ff98842dbf9ac7d3c8543580d3c6d54248",
+      "event": "push",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs_success": 7,
+      "run_started_at": "2026-11-29T22:35:34Z",
+      "last_job_completed_at": "2026-11-29T22:43:45Z",
+      "elapsed_seconds": 491
+    },
+    {
+      "run": 46319631088,
+      "head_sha": "917e5892712bb90824690507c863f00a77941641",
+      "event": "push",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs_success": 7,
+      "run_started_at": "2026-11-29T22:46:23Z",
+      "last_job_completed_at": "2026-11-29T22:54:12Z",
+      "elapsed_seconds": 469
+    },
+    {
+      "run": 46315455996,
+      "head_sha": "f18f7309f8091a5c10c1243c9a842254146b85b3",
+      "event": "pull_request",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs_success": 7,
+      "run_started_at": "2026-11-29T22:02:10Z",
+      "last_job_completed_at": "2026-11-29T22:10:41Z",
+      "elapsed_seconds": 511
+    },
+    {
+      "run": 46316766272,
+      "head_sha": "bb06617d02208aa12684cbc1f77d0dd8125f596f",
+      "event": "pull_request",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs_success": 7,
+      "run_started_at": "2026-11-29T22:15:27Z",
+      "last_job_completed_at": "2026-11-29T22:22:52Z",
+      "elapsed_seconds": 445
+    },
+    {
+      "run": 46317886502,
+      "head_sha": "530dd26a0e85a545f0f419b89b911f2bb8161c06",
+      "event": "pull_request",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs_success": 7,
+      "run_started_at": "2026-11-29T22:27:31Z",
+      "last_job_completed_at": "2026-11-29T22:34:35Z",
+      "elapsed_seconds": 424
+    },
+    {
+      "run": 46318831313,
+      "head_sha": "6b3b6dd399b58fa718a4d63f90ee00d03f093a36",
+      "event": "pull_request",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs_success": 7,
+      "run_started_at": "2026-11-29T22:37:33Z",
+      "last_job_completed_at": "2026-11-29T22:45:28Z",
+      "elapsed_seconds": 475
+    },
+    {
+      "run": 46319804964,
+      "head_sha": "04116f156aad4a8839db56a37c168b796b1e2c87",
+      "event": "pull_request",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs_success": 7,
+      "run_started_at": "2026-11-29T22:48:19Z",
+      "last_job_completed_at": "2026-11-29T22:54:46Z",
+      "elapsed_seconds": 387
+    }
+  ],
+  "baseline_coverage": {
+    "run": 46311654782,
+    "python_each": 907,
+    "kotlin": 78,
+    "device": 15,
+    "sql_schema": 11,
+    "sql_fixtures": 11
+  },
+  "latest_coverage": {
+    "run": 46319804964,
+    "python_each": 927,
+    "kotlin": 78,
+    "device": 15,
+    "sql_schema": 11,
+    "sql_fixtures": 11
+  },
+  "decision": "Keep currently passing default settings. Manual strict configuration cache, offline after dependency reports, and balanced workers remain opt-in unvalidated. No controlled speedup claim. At least three independent successful same-source runs per candidate with matching environment and actual cache/SDK/Gradle conditions are needed before adoption."
+}
