@@ -20,8 +20,13 @@ def collect(log, env):
     missing = [name for name in REQUIRED if len(timings.get(name, [])) != 1]
     if missing:
         raise ValueError(f"missing or repeated required timing: {missing}")
-    profile = re.findall(r"CI_GRADLE_RESOURCES cpu=([0-9]+) available_kib=([0-9]+) profile=(tuned|baseline)", log)
+    profile = re.findall(r"CI_GRADLE_RESOURCES cpu=([0-9]+) available_kib=([0-9]+) profile=(tuned|baseline|balanced)", log)
+    experiment = re.findall(r"^CI_GRADLE_EXPERIMENT configuration_cache=(true|false) offline_after_reports=(true|false)$", log, re.M)
+    if len(experiment) > 1:
+        raise ValueError("repeated Gradle experiment marker")
     return {
+        "configuration_cache_mode": experiment[0][0] if experiment else "false",
+        "offline_after_reports": experiment[0][1] if experiment else "false",
         "source": env.get("GITHUB_SHA", ""),
         "run": env.get("GITHUB_RUN_ID", ""),
         "attempt": env.get("GITHUB_RUN_ATTEMPT", ""),
@@ -45,7 +50,7 @@ def compare(records):
     if len(records) < 3:
         raise ValueError("at least three independent successful runs required")
     fields = ("source", "execution_mode", "dependency_report_mode", "runner_os", "runner_arch", "image", "requested_profile",
-              "actual_profile", "logical_cpus", "cold_gradle", "cold_sdk", "sdk_cache_hit", "sdk_versions")
+              "actual_profile", "logical_cpus", "configuration_cache_mode", "offline_after_reports", "cold_gradle", "cold_sdk", "sdk_cache_hit", "sdk_versions")
     reference = records[0]
     if not re.fullmatch(r"[0-9a-f]{40}", reference["source"]) or reference["image"] == "unknown":
         raise ValueError("source or runner image missing")
