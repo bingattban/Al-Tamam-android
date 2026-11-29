@@ -19,8 +19,23 @@ jobs:
       - name: Install isolated test prerequisites
         run: |
           TIMEFORMAT='CI_TIMING postgres-prerequisites %3R seconds'
-          time sudo apt-get update
-          time sudo apt-get install -y --no-install-recommends postgresql-16 python3-psycopg
+          # Hosted image may already contain the approved server and Python driver.
+          # Only skip apt when all real server tools and the exact major are present.
+          pg_ready() {
+            local tool
+            for tool in postgres initdb pg_ctl psql; do
+              [[ -x "/usr/lib/postgresql/16/bin/$tool" ]] || return 1
+              "/usr/lib/postgresql/16/bin/$tool" --version | grep -Eq '\(PostgreSQL\) 16\.' || return 1
+            done
+            /usr/bin/python3 -c 'import psycopg; assert psycopg.__version__.split(".")[0] == "3"'
+          }
+          if pg_ready; then
+            echo 'CI_PREREQUISITES: preinstalled PostgreSQL 16 and psycopg 3 verified'
+          else
+            time sudo apt-get update
+            time sudo apt-get install -y --no-install-recommends postgresql-16 python3-psycopg
+            pg_ready
+          fi
       - name: Run host and real PostgreSQL acceptance gates
         run: |
           export PATH="/usr/lib/postgresql/16/bin:$PATH"

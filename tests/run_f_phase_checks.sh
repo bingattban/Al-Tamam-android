@@ -30,11 +30,29 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 # Record only suites that actually return success.
 completed="$TMP_DIR/completed.txt"
 mark_suite() { printf '%s\n' "$1" >> "$completed"; }
+# At most two independent workers. Wait for both even when the first fails;
+# publish their coverage records only if both complete successfully.
+finish_pair() {
+    local left=$1 right=$2 prefix=$3 left_rc=0 right_rc=0
+    wait "$left" || left_rc=$?
+    wait "$right" || right_rc=$?
+    cat "$TMP_DIR/$prefix-left.log" "$TMP_DIR/$prefix-right.log"
+    if (( left_rc != 0 || right_rc != 0 )); then
+        printf 'FAIL: parallel host group %s (left=%s right=%s)\n' "$prefix" "$left_rc" "$right_rc" >&2
+        return 1
+    fi
+    cat "$TMP_DIR/$prefix-left.completed" "$TMP_DIR/$prefix-right.completed" >> "$completed"
+}
+
 kotlinc tests/kotlin_stubs/{AndroidContent,AndroidPackageInfo,AndroidBase64,AndroidOsClock,AndroidKeystore,AndroidDb,AndroidSqlite,AndroidValues,AndroidJson,AppFake}.kt \
   "$D"/data/AlTamamRepository*.kt "$D"/data/local/*.kt "$D"/model/*.kt "$D"/security/*.kt \
   "$D"/util/{DateUtils,MonthlyShiftPolicy,AttendanceCorrectionRules,DailyRolloverRules,AttendanceGapAnalyzer,AlertPresentationPolicy,QuickAttendanceParser,EmployeeImportPlanner,PdfStatusStyle,ReportDateRanges,PdfEmployeePagination,ExportPresentation}.kt \
   -d "$TMP_DIR/foundation.jar"
 printf '%s\n' 'Kotlin compilation with test-only Android stubs passed; not an APK build.'
+# CI-07: independent compilations use separate jars and coverage logs.
+(
+    completed="$TMP_DIR/foundation-suites-left.completed"
+    : > "$completed"
 kotlinc -classpath "$TMP_DIR/foundation.jar" -Xfriend-paths="$TMP_DIR/foundation.jar" tests/verify_attendance_layers.kt -include-runtime -d "$TMP_DIR/attendance-layers.jar"
 java -cp "$TMP_DIR/attendance-layers.jar:$TMP_DIR/foundation.jar" Verify_attendance_layersKt
 mark_suite verify_attendance_layers
@@ -44,6 +62,11 @@ mark_suite verify_account_reporting_layers
 kotlinc -classpath "$TMP_DIR/foundation.jar" tests/verify_rbac_repository.kt -include-runtime -d "$TMP_DIR/rbac.jar"
 java -cp "$TMP_DIR/rbac.jar:$TMP_DIR/foundation.jar" Verify_rbac_repositoryKt
 mark_suite verify_rbac_repository
+) > "$TMP_DIR/foundation-suites-left.log" 2>&1 &
+left_pid=$!
+(
+    completed="$TMP_DIR/foundation-suites-right.completed"
+    : > "$completed"
 kotlinc -classpath "$TMP_DIR/foundation.jar" -Xfriend-paths="$TMP_DIR/foundation.jar" tests/verify_employee_import_layers.kt -include-runtime -d "$TMP_DIR/employee-import.jar"
 java -cp "$TMP_DIR/employee-import.jar:$TMP_DIR/foundation.jar" Verify_employee_import_layersKt
 mark_suite verify_employee_import_layers
@@ -53,6 +76,9 @@ mark_suite verify_backup_audit_layers
 kotlinc -classpath "$TMP_DIR/foundation.jar" -Xfriend-paths="$TMP_DIR/foundation.jar" tests/verify_db_corruption_policy.kt -include-runtime -d "$TMP_DIR/db-corruption.jar"
 java -cp "$TMP_DIR/db-corruption.jar:$TMP_DIR/foundation.jar" Verify_db_corruption_policyKt
 mark_suite verify_db_corruption_policy
+) > "$TMP_DIR/foundation-suites-right.log" 2>&1 &
+right_pid=$!
+finish_pair "$left_pid" "$right_pid" foundation-suites
 bash tests/verify_backup_activity_compile.sh "$TMP_DIR/foundation.jar" "$TMP_DIR/backup-ui.jar"
 printf '%s\n' 'Backup and audit activity compilation with typed Android test stubs passed. Compose screens require the real Gradle build.'
 # Special suites have their own classpath or runner; all remaining Kotlin files
@@ -151,16 +177,28 @@ for test in "${viewmodel_sources[@]}"; do
     java -cp "$TMP_DIR/viewmodels.jar:$COROUTINES_JAR" "${name^}Kt"
     mark_suite "$name"
 done
+# CI-07: independent compilations use separate jars and coverage logs.
+(
+    completed="$TMP_DIR/standalone-suites-left.completed"
+    : > "$completed"
 bash tests/verify_lifecycle_task_queue.sh
 mark_suite verify_lifecycle_task_queue
 bash tests/verify_read_task_executor.sh
 mark_suite verify_read_task_executor
+) > "$TMP_DIR/standalone-suites-left.log" 2>&1 &
+left_pid=$!
+(
+    completed="$TMP_DIR/standalone-suites-right.completed"
+    : > "$completed"
 bash tests/verify_login_coordinator.sh
 mark_suite verify_login_coordinator
 bash tests/verify_dialog_states.sh
 mark_suite verify_dialog_states
 bash tests/verify_guarded_file_transfer.sh
 mark_suite verify_guarded_file_transfer
+) > "$TMP_DIR/standalone-suites-right.log" 2>&1 &
+right_pid=$!
+finish_pair "$left_pid" "$right_pid" standalone-suites
 # Maximum-size archive fingerprint must fit in a deliberately constrained JVM heap.
 kotlinc -classpath "$TMP_DIR/foundation.jar" -Xfriend-paths="$TMP_DIR/foundation.jar" tests/benchmark_backup_digest.kt -include-runtime -d "$TMP_DIR/digest-memory.jar"
 java -Xmx32m -cp "$TMP_DIR/digest-memory.jar:$TMP_DIR/foundation.jar" Benchmark_backup_digestKt
