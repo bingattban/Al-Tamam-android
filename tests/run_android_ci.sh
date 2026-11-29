@@ -17,6 +17,10 @@ bash tests/run_android_build_checks.sh debug
 app=app/build/outputs/apk/debug/app-debug.apk
 test=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 [[ -s "$app" && -s "$test" ]]
+: "${GITHUB_SHA:?Commit identity required}"
+[[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+app_digest=$(sha256sum "$app" | cut -d " " -f1)
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$app"
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$test"
 "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$app" | grep -F "package: name='com.altamam.app.acceptance'" >/dev/null
@@ -49,6 +53,8 @@ if grep -Eq 'FAIL:|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED' "$log"; then 
 out="$RUNNER_TEMP/altamam-test-artifact"
 [[ ! -e "$out" && ! -L "$out" ]] || { echo 'Stale artifact directory forbidden'; exit 2; }
 mkdir "$out"
-cp "$app" "$out/Al-Tamam-V8-Phase92-acceptance-debug.apk"
-(cd "$out" && sha256sum Al-Tamam-V8-Phase92-acceptance-debug.apk > SHA256SUMS.txt)
+cp "$app" "$out/Al-Tamam-V8-Phase93-acceptance-debug.apk"
+[[ "$(sha256sum "$out/Al-Tamam-V8-Phase93-acceptance-debug.apk" | cut -d " " -f1)" == "$app_digest" ]]
+printf "%s\n" "$GITHUB_SHA" > "$out/SOURCE_COMMIT.txt"
+(cd "$out" && sha256sum Al-Tamam-V8-Phase93-acceptance-debug.apk > SHA256SUMS.txt)
 echo 'PASS: isolated Android acceptance and APK signature'

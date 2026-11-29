@@ -2,15 +2,6 @@ name: Al-Tamam Integration and Test APK
 on:
   push:
     branches: [main, 'test-phase*']
-    paths:
-      - 'app/**'
-      - 'tests/**'
-      - 'server/**'
-      - 'gradle/**'
-      - 'tools/**'
-      - '*.gradle.kts'
-      - 'gradle.properties'
-      - 'gradlew'
   pull_request:
   workflow_dispatch:
 permissions:
@@ -50,7 +41,8 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/altamam-test-artifact"
           sha256sum -c SHA256SUMS.txt
-          test -s Al-Tamam-V8-Phase92-acceptance-debug.apk
+          test -s Al-Tamam-V8-Phase93-acceptance-debug.apk
+          test "$(cat SOURCE_COMMIT.txt)" = "$GITHUB_SHA"
       - name: Publish test APK only after all gates succeed
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
