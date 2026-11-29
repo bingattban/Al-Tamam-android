@@ -13,6 +13,14 @@ kotlinc() {
 }
 java() {
     local TIMEFORMAT='CI_TIMING java-execution %3R seconds'
+    local label=unknown arg
+    for arg in "$@"; do
+        if [[ "$arg" =~ ^[A-Za-z][A-Za-z0-9_]*Kt$ ]]; then label=$arg; break; fi
+        if [[ "$arg" == *.jar && "$arg" != *:* ]]; then label=${arg##*/}; fi
+    done
+    if [[ "${ALTAMAM_CI_CASE_TIMING:-0}" == 1 ]]; then
+        TIMEFORMAT+=$'\n'"CI_CASE_TIMING kotlin-$label %3R seconds"
+    fi
     time command java "$@"
 }
 bash() {
@@ -23,7 +31,11 @@ python3() {
     local TIMEFORMAT="CI_TIMING python-${1##*/} %3R seconds"
     time command python3 "$@"
 }
-python3 -m unittest discover -s tests -p 'verify_*.py' -v
+if [[ "${ALTAMAM_CI_CASE_TIMING:-0}" == 1 ]]; then
+    python3 -m unittest discover -s tests -p 'verify_*.py' -v --durations 0
+else
+    python3 -m unittest discover -s tests -p 'verify_*.py' -v
+fi
 D=app/src/main/java/com/altamam/app
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TMP_DIR"' EXIT

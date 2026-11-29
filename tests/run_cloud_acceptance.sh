@@ -16,7 +16,11 @@ host_log=''
 trap 'rm -f -- "$log" "${host_log:-}"' EXIT
 run_host() {
     local TIMEFORMAT='CI_TIMING cloud-python %3R seconds'
-    time "$python_bin" -m unittest discover -s tests -p 'verify_*.py' -v
+    if [[ "${ALTAMAM_CI_CASE_TIMING:-0}" == 1 ]]; then
+        time "$python_bin" -m unittest discover -s tests -p 'verify_*.py' -v --durations 0
+    else
+        time "$python_bin" -m unittest discover -s tests -p 'verify_*.py' -v
+    fi
 }
 run_postgres() {
     local TIMEFORMAT='CI_TIMING cloud-postgres %3R seconds'
