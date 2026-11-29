@@ -5,6 +5,13 @@ set -euo pipefail
 [[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true ]] || { echo 'CI only'; exit 2; }
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 packages=('platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64')
+revision_dirs=(platforms/android-36 build-tools/36.0.0 platform-tools emulator system-images/android-35/google_apis/x86_64)
+case "${1:-full}" in
+    full) ;;
+    --build-only) packages=("${packages[@]:0:3}"); revision_dirs=("${revision_dirs[@]:0:3}") ;;
+    *) exit 2 ;;
+esac
+(( $# <= 1 )) || exit 2
 property() {
     [[ -s "$1/source.properties" ]] && grep -Fxq -- "$2" "$1/source.properties"
 }
@@ -54,7 +61,7 @@ for package in "${packages[@]}"; do
     package_ready "$package" || { printf 'FAIL: incomplete SDK package %s\n' "$package" >&2; exit 1; }
 done
 # Record installed revisions, not device data or credentials.
-for p in platforms/android-36 build-tools/36.0.0 platform-tools emulator system-images/android-35/google_apis/x86_64; do
+for p in "${revision_dirs[@]}"; do
     printf 'CI_SDK_VERSION %s ' "$p"
     grep -m1 '^Pkg.Revision=' "$ANDROID_HOME/$p/source.properties" || printf 'revision not reported\n'
 done

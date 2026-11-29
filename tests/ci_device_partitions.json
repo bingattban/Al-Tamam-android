@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "status": "candidate_partition_full_run_required",
+  "status": "parallel_reference_validation",
   "groups": {
     "attendance": [
       "RepositoryAttendanceChecks"
@@ -24,5 +24,5 @@
       "exerciseSyncKeyStore"
     ]
   },
-  "notes": "Candidate partitions for future independent fresh emulators. RepositoryAttendanceChecks remains intact because attendance, roles, encrypted backup and restore share state. Full original execution is mandatory until separate emulator jobs and aggregate evidence are validated."
+  "notes": "Each partition runs on a fresh emulator using the same verified app/test APK pair. The original full run is mandatory until equivalence review. Attendance remains intact."
 }

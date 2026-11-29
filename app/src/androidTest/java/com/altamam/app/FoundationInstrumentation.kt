@@ -22,14 +22,23 @@ import java.util.UUID
 class FoundationInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        partitionName = arguments?.getString("ci_partition") ?: "full"
         start()
     }
 
     private var activeCheck = "initialization"
+    private var partitionName = "full"
+    private var selectedChecks: Set<String>? = null
+    private val partitions = mapOf(
+        "attendance" to setOf("RepositoryAttendanceChecks"),
+        "repository" to setOf("RepositoryFoundationChecks", "MandatoryAttendanceChecks", "MandatorySecondChecks", "MembershipInstrumentationChecks", "QuickAttendanceInstrumentationChecks", "PreLinkRequirementsChecks"),
+        "foundation" to setOf("exerciseFreshDatabase", "exerciseUpgrade", "ReminderMigrationChecks", "exerciseCorruptionPreservation", "exerciseArabicPdf", "exerciseBackupDirectoryDurability", "exerciseExcelXmlSecurity", "exerciseSyncKeyStore")
+    )
 
     // The acceptance APK contains only disposable synthetic data. Emit named checkpoints
     // and source frames, rather than dumping device state or credentials.
     private fun runCheck(name: String, action: () -> Unit) {
+        if (selectedChecks?.contains(name) == false) return
         activeCheck = name
         val start = android.os.SystemClock.elapsedRealtime()
         sendStatus(1, Bundle().apply { putString("stream", "\nCI_CHECK_START: $name\n") })
@@ -45,6 +54,14 @@ class FoundationInstrumentation : Instrumentation() {
             result.putString("stream", "\nFAIL: isolated acceptance APK required.\n")
             finish(Activity.RESULT_CANCELED, result)
             return
+        }
+        if (partitionName != "full") {
+            selectedChecks = partitions[partitionName]
+            if (selectedChecks == null) {
+                result.putString("stream", "\nFAIL: unknown device partition.\n")
+                finish(Activity.RESULT_CANCELED, result)
+                return
+            }
         }
         try {
             runCheck("exerciseFreshDatabase") { exerciseFreshDatabase() }
@@ -62,6 +79,11 @@ class FoundationInstrumentation : Instrumentation() {
             runCheck("exerciseBackupDirectoryDurability") { exerciseBackupDirectoryDurability() }
             runCheck("exerciseExcelXmlSecurity") { exerciseExcelXmlSecurity() }
             runCheck("exerciseSyncKeyStore") { exerciseSyncKeyStore() }
+            if (partitionName != "full") {
+                result.putString("stream", "\nPASS: device partition $partitionName\n")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             result.putString("stream", "\nPASS: fresh V8, corruption preservation, persistent reopen, real SQLiteOpenHelper V1 -> V8, invalid-date rejection, isolated repository RBAC, employee history, attendance/rollover/correction/import, report/analytics parity, read-only alerts, encrypted restore round-trip, T03/T04/T08–T15 isolated repository scenarios, T16–T26/T30 repository and Excel scenarios, J07 membership return, archive and encrypted restore, quick attendance atomic commit and rejection checks, Arabic PDF multipage rendering, embedded font marker and serialization revocation, backup directory durability, Excel XML security, sync AndroidKeyStore\n")
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {

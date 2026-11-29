@@ -28,6 +28,7 @@ def collect(log, env):
         "runner_os": env.get("RUNNER_OS", ""),
         "runner_arch": env.get("RUNNER_ARCH", ""),
         "image": env.get("ImageVersion", "unknown"),
+        "execution_mode": env.get("CI_TIMING_EXECUTION_MODE", "combined"),
         "requested_profile": env.get("CI_GRADLE_PROFILE", "auto"),
         "actual_profile": profile[-1][2] if profile else "baseline",
         "logical_cpus": int(profile[-1][0]) if profile else None,
@@ -41,7 +42,7 @@ def collect(log, env):
 def compare(records):
     if len(records) < 3:
         raise ValueError("at least three independent successful runs required")
-    fields = ("source", "runner_os", "runner_arch", "image", "requested_profile",
+    fields = ("source", "execution_mode", "runner_os", "runner_arch", "image", "requested_profile",
               "actual_profile", "logical_cpus", "cold_gradle", "cold_sdk", "sdk_cache_hit", "sdk_versions")
     reference = records[0]
     if not re.fullmatch(r"[0-9a-f]{40}", reference["source"]) or reference["image"] == "unknown":
@@ -66,6 +67,8 @@ def main():
     if summary:
         with open(summary, "a", encoding="utf-8") as out:
             out.write("## Android acceptance timing\n\n")
+            if report["execution_mode"] == "prebuilt-device":
+                out.write("android-total is the full reference device job script only; build timings are from the shared build job. Compare wall time separately.\n\n")
             out.write("| Stage | Seconds |\n|---|---:|\n")
             for name, values in report["timings_seconds"].items():
                 out.write(f"| {name} | {sum(values):.3f} |\n")
