@@ -1,7 +1,7 @@
 name: Al-Tamam Gradle Build Benchmark
 on:
   push:
-    branches: [ci-build-benchmark-129]
+    branches: [ci-build-benchmark-balanced-129]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,6 +15,10 @@ jobs:
       matrix:
         profile: [auto, baseline]
         sample: [1, 2, 3]
+        include:
+          - {profile: balanced, sample: 1}
+          - {profile: balanced, sample: 2}
+          - {profile: balanced, sample: 3}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -31,6 +35,7 @@ jobs:
         env:
           CI_GRADLE_PROFILE: ${{ matrix.profile }}
           CI_BENCHMARK_SAMPLE: ${{ matrix.sample }}
+          CI_BUILD_BENCHMARK: 'true'
           CI_BATCH_DEPENDENCIES: 'true'
           CI_GRADLE_CONFIGURATION_CACHE: 'false'
           CI_GRADLE_OFFLINE_AFTER_REPORTS: 'false'

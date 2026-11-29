@@ -12,7 +12,7 @@ REQUIRED={"android-build","gradle-toolchain","gradle-compile-dependencies","grad
 def collect(text, env):
     profile=env["CI_GRADLE_PROFILE"]
     sample=env["CI_BENCHMARK_SAMPLE"]
-    if profile not in ("auto","baseline") or sample not in ("1","2","3"):
+    if profile not in ("auto","baseline","balanced") or sample not in ("1","2","3"):
         raise ValueError("invalid benchmark sample")
     if "CI_RECOVERY:" in text:
         raise ValueError("dependency recovery makes sample incomparable")
@@ -36,17 +36,18 @@ def collect(text, env):
         or not re.fullmatch(r"[0-9a-f]{40}",row["source"])
         or row["image"] in ("","unknown") or row["sample_count"]<2):
         raise ValueError("invalid build observation")
-    if profile=="auto":
-        actual=re.findall(r"^CI_GRADLE_RESOURCES cpu=[0-9]+ available_kib=[0-9]+ profile=(tuned|baseline)$",text,re.M)
-        if actual!=["tuned"]:
-            raise ValueError("auto sample did not select tuned resource profile")
+    expected_profile={"auto":"tuned","balanced":"balanced","baseline":"baseline"}[profile]
+    if profile in ("auto","balanced"):
+        actual=re.findall(r"^CI_GRADLE_RESOURCES cpu=[0-9]+ available_kib=[0-9]+ profile=(tuned|baseline|balanced)$",text,re.M)
+        if actual!=[expected_profile]:
+            raise ValueError("sample did not select requested resource profile")
     elif text.count("CI_GRADLE_PROFILE: baseline")!=1:
         raise ValueError("baseline profile not observed")
     sdk=[line for line in text.splitlines() if line.startswith("CI_SDK_VERSION ")]
     if len(sdk)!=3 or any("Pkg.Revision=" not in line for line in sdk):
         raise ValueError("missing build SDK revisions")
     return dict(source=row["source"],run=row["run"],attempt=row["attempt"],sample=int(sample),
-                profile=profile,actual_profile="tuned" if profile=="auto" else "baseline",
+                profile=profile,actual_profile=expected_profile,
                 runner=row,sdk_versions=sdk,timings_seconds=timings,
                 scope="build-only; verify actual dependency cache condition in job log; not device acceptance")
 

@@ -24,6 +24,14 @@ fi
 # CI caches Gradle dependencies, not prior task outputs or test results.
 # A bounded tuning policy: select the larger heap only on a roomy Linux runner.
 # Arguments are numbers (logical CPUs and available KiB); no machine identifiers.
+# Balanced is opt-in on manual CI or the exact dedicated diagnostic workflow.
+# The ordinary push/PR acceptance profile and local build modes are unchanged.
+ci_balanced_allowed() {
+    [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]] ||
+        [[ "${GITHUB_EVENT_NAME:-}" == push && "${CI_BUILD_BENCHMARK:-}" == true &&
+           "${GITHUB_REF:-}" == refs/heads/ci-build-benchmark-balanced-129 &&
+           "${GITHUB_WORKFLOW_REF:-}" == "${GITHUB_REPOSITORY:-}/.github/workflows/gradle-build-benchmark.yml@refs/heads/ci-build-benchmark-balanced-129" ]]
+}
 ci_gradle_profile() {
     local cpus=$1 available_kib=$2
     if [[ "$cpus" =~ ^[0-9]+$ && "$available_kib" =~ ^[0-9]+$ ]] &&
@@ -78,7 +86,7 @@ if [[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true ]]; then
                     fi
                 fi
                 profile=baseline
-                if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "$cpus" =~ ^[0-9]+$ && "$available_kib" =~ ^[0-9]+$ ]] &&
+                if ci_balanced_allowed && [[ "$cpus" =~ ^[0-9]+$ && "$available_kib" =~ ^[0-9]+$ ]] &&
                     (( cpus >= 4 && available_kib >= 10485760 )); then
                     profile=balanced
                     args+=('--max-workers=3' '-Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8')

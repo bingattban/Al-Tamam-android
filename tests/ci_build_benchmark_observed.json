@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "run": 46323831220,
+  "attempt": 1,
+  "source": "70cd3b15023753af37f1086779e8d0af035a208a",
+  "scope": "Six successful independent build jobs in one workflow, not full acceptance. All shared dependency cache hits; Gradle-home cache keys differ; CPU models not measured.",
+  "runner": {
+    "image": "20261122.23.1",
+    "os": "Linux",
+    "arch": "X64",
+    "logical_cpus": 4
+  },
+  "sdk_versions": [
+    "platforms/android-36=2",
+    "build-tools/36.0.0=36.0.0",
+    "platform-tools=37.0.3"
+  ],
+  "samples": [
+    {
+      "profile": "auto",
+      "sample": 1,
+      "job": 141537913494,
+      "build_seconds": 137.021,
+      "lint_seconds": 103.514,
+      "memory_kib": 16078392
+    },
+    {
+      "profile": "auto",
+      "sample": 2,
+      "job": 141537913709,
+      "build_seconds": 139.324,
+      "lint_seconds": 102.417,
+      "memory_kib": 16078396
+    },
+    {
+      "profile": "auto",
+      "sample": 3,
+      "job": 141537913764,
+      "build_seconds": 196.638,
+      "lint_seconds": 146.328,
+      "memory_kib": 16367500
+    },
+    {
+      "profile": "baseline",
+      "sample": 1,
+      "job": 141537913738,
+      "build_seconds": 209.952,
+      "lint_seconds": 158.332,
+      "memory_kib": 16367500
+    },
+    {
+      "profile": "baseline",
+      "sample": 2,
+      "job": 141537913787,
+      "build_seconds": 148.363,
+      "lint_seconds": 109.695,
+      "memory_kib": 16078396
+    },
+    {
+      "profile": "baseline",
+      "sample": 3,
+      "job": 141537913678,
+      "build_seconds": 212.014,
+      "lint_seconds": 158.624,
+      "memory_kib": 16366488
+    }
+  ],
+  "decision": "retain existing auto with baseline fallback; compare balanced next"
+}
