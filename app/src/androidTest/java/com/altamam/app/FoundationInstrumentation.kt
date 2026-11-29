@@ -25,6 +25,19 @@ class FoundationInstrumentation : Instrumentation() {
         start()
     }
 
+    private var activeCheck = "initialization"
+
+    // The acceptance APK contains only disposable synthetic data. Emit named checkpoints
+    // and source frames, rather than dumping device state or credentials.
+    private fun runCheck(name: String, action: () -> Unit) {
+        activeCheck = name
+        val start = android.os.SystemClock.elapsedRealtime()
+        sendStatus(1, Bundle().apply { putString("stream", "\nCI_CHECK_START: $name\n") })
+        action()
+        val elapsed = android.os.SystemClock.elapsedRealtime() - start
+        sendStatus(1, Bundle().apply { putString("stream", "\nCI_CHECK_PASS: $name (${elapsed}ms)\n") })
+    }
+
     override fun onStart() {
         val result = Bundle()
         // Application initialization precedes onStart; use the isolated debug APK as well.
@@ -34,25 +47,29 @@ class FoundationInstrumentation : Instrumentation() {
             return
         }
         try {
-            exerciseFreshDatabase()
-            exerciseUpgrade()
-            ReminderMigrationChecks.run(targetContext)
-            exerciseCorruptionPreservation()
-            RepositoryFoundationChecks.run(targetContext)
-            RepositoryAttendanceChecks.run(targetContext)
-            MandatoryAttendanceChecks.run(targetContext)
-            MandatorySecondChecks.run(targetContext)
-            MembershipInstrumentationChecks.run(targetContext)
-            QuickAttendanceInstrumentationChecks.run(targetContext)
-            PreLinkRequirementsChecks.run(targetContext)
-            exerciseArabicPdf()
-            exerciseBackupDirectoryDurability()
-            exerciseExcelXmlSecurity()
-            exerciseSyncKeyStore()
+            runCheck("exerciseFreshDatabase") { exerciseFreshDatabase() }
+            runCheck("exerciseUpgrade") { exerciseUpgrade() }
+            runCheck("ReminderMigrationChecks") { ReminderMigrationChecks.run(targetContext) }
+            runCheck("exerciseCorruptionPreservation") { exerciseCorruptionPreservation() }
+            runCheck("RepositoryFoundationChecks") { RepositoryFoundationChecks.run(targetContext) }
+            runCheck("RepositoryAttendanceChecks") { RepositoryAttendanceChecks.run(targetContext) }
+            runCheck("MandatoryAttendanceChecks") { MandatoryAttendanceChecks.run(targetContext) }
+            runCheck("MandatorySecondChecks") { MandatorySecondChecks.run(targetContext) }
+            runCheck("MembershipInstrumentationChecks") { MembershipInstrumentationChecks.run(targetContext) }
+            runCheck("QuickAttendanceInstrumentationChecks") { QuickAttendanceInstrumentationChecks.run(targetContext) }
+            runCheck("PreLinkRequirementsChecks") { PreLinkRequirementsChecks.run(targetContext) }
+            runCheck("exerciseArabicPdf") { exerciseArabicPdf() }
+            runCheck("exerciseBackupDirectoryDurability") { exerciseBackupDirectoryDurability() }
+            runCheck("exerciseExcelXmlSecurity") { exerciseExcelXmlSecurity() }
+            runCheck("exerciseSyncKeyStore") { exerciseSyncKeyStore() }
             result.putString("stream", "\nPASS: fresh V8, corruption preservation, persistent reopen, real SQLiteOpenHelper V1 -> V8, invalid-date rejection, isolated repository RBAC, employee history, attendance/rollover/correction/import, report/analytics parity, read-only alerts, encrypted restore round-trip, T03/T04/T08–T15 isolated repository scenarios, T16–T26/T30 repository and Excel scenarios, J07 membership return, archive and encrypted restore, quick attendance atomic commit and rejection checks, Arabic PDF multipage rendering, embedded font marker and serialization revocation, backup directory durability, Excel XML security, sync AndroidKeyStore\n")
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
-            result.putString("stream", "\nFAIL: ${e.javaClass.simpleName}: ${e.message}\n")
+            val frames = generateSequence(e) { it.cause?.takeIf { cause -> cause !== it } }
+                .take(5)
+                .flatMap { error -> error.stackTrace.asSequence().filter { it.className.startsWith("com.altamam.app.") }.take(12) }
+                .joinToString("\n") { "  at $it" }
+            result.putString("stream", "\nFAIL: $activeCheck: ${e.javaClass.simpleName}: ${e.message}\n$frames\n")
             finish(Activity.RESULT_CANCELED, result)
         }
     }

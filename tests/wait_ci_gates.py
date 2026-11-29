@@ -1,0 +1,62 @@
+"""Fail-closed sibling-job gate: never upload the APK while another gate is pending."""
+import json
+import os
+import sys
+import time
+from urllib.request import Request, urlopen
+
+REQUIRED = ("android-core", "postgres-acceptance / postgres-acceptance")
+
+
+def evaluate(payload, run_id, attempt):
+    jobs = payload["jobs"]
+    if payload["total_count"] != len(jobs):
+        raise ValueError("Incomplete job inventory")
+    pending = []
+    for name in REQUIRED:
+        matches = [j for j in jobs if j["name"] == name]
+        if len(matches) > 1:
+            raise ValueError("Duplicate gate: " + name)
+        if not matches:
+            pending.append(name)
+            continue
+        job = matches[0]
+        if job["run_id"] != run_id or job["run_attempt"] != attempt:
+            raise ValueError("Wrong run or attempt: " + name)
+        if job["status"] != "completed":
+            pending.append(name)
+        elif job["conclusion"] != "success":
+            raise ValueError("Gate did not succeed: " + name)
+    return pending
+
+
+def main():
+    run_id = int(os.environ["GITHUB_RUN_ID"])
+    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+    repo = os.environ["GITHUB_REPOSITORY"]
+    api = os.environ["GITHUB_API_URL"]
+    url = f"{api}/repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+    request = Request(url, headers={
+        "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    })
+    start = time.monotonic()
+    deadline = start + 1800
+    while time.monotonic() < deadline:
+        with urlopen(request, timeout=20) as response:
+            pending = evaluate(json.load(response), run_id, attempt)
+        if not pending:
+            print(f"PASS: all sibling gates succeeded; CI_TIMING gate-wait {time.monotonic()-start:.3f} seconds")
+            return
+        print("Awaiting current-attempt gates: " + ", ".join(pending), flush=True)
+        time.sleep(10)
+    raise TimeoutError("Sibling gates not confirmed; use Re-run all jobs, not a partial retry")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"FAIL: sibling gate not confirmed ({type(exc).__name__}); no APK publication. Re-run all jobs.", file=sys.stderr)
+        sys.exit(1)
