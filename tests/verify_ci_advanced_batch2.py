@@ -64,6 +64,8 @@ class ParallelEvidence(unittest.TestCase):
         final = source.split("  android-test-apk:\n",1)[1]
         self.assertIn("CI_PREBUILT_DIR:",final)
         self.assertNotIn("CI_DEVICE_PARTITION:",final)
+        self.assertIn("if: ${{ github.event_name != 'pull_request' }}",final)
+        self.assertIn("if: ${{ github.event_name == 'pull_request' }}",final)
         self.assertLess(final.index("wait_ci_gates.py --parallel"),final.index("ci_parallel_evidence.py aggregate"))
         self.assertLess(final.index("ci_parallel_evidence.py aggregate"),final.index("Publish test APK only after all gates succeed"))
         required = REQUIRED+("android-build","android-device / attendance","android-device / repository","android-device / foundation")

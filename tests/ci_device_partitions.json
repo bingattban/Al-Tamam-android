@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "status": "parallel_reference_validation",
+  "status": "parallel_pr_full_reference_main_and_manual",
   "groups": {
     "attendance": [
       "RepositoryAttendanceChecks"
@@ -24,5 +24,5 @@
       "exerciseSyncKeyStore"
     ]
   },
-  "notes": "Each partition runs on a fresh emulator using the same verified app/test APK pair. The original full run is mandatory until equivalence review. Attendance remains intact."
+  "notes": "Three independent fresh emulator partitions cover all 15 groups on every acceptance run. Main pushes and manual runs additionally require the original full reference. No individual shard grants acceptance."
 }
