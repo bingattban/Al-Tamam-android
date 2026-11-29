@@ -13,6 +13,35 @@ TIMEFORMAT='CI_TIMING android-sdk-install %3R seconds'
 time sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
 [[ -e /dev/kvm ]] || { echo 'KVM unavailable; device acceptance not run'; exit 2; }
 sudo chmod 666 /dev/kvm
+# CI-09: boot the same fresh emulator while Gradle performs build checks.
+export ANDROID_AVD_HOME="$RUNNER_TEMP/altamam-avd"
+mkdir -p "$ANDROID_AVD_HOME"
+printf 'no\n' | avdmanager create avd -n altamam-ci -k 'system-images;android-35;google_apis;x86_64' --force
+emulator -avd altamam-ci -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -accel on -port 5554 > "$RUNNER_TEMP/altamam-emulator.log" 2>&1 &
+emulator_pid=$!
+export ANDROID_SERIAL=emulator-5554
+boot_pid=''
+cleanup_emulator() {
+    if [[ -n "$boot_pid" ]]; then kill "$boot_pid" 2>/dev/null || true; fi
+    timeout 15 adb emu kill >/dev/null 2>&1 || true
+    kill "$emulator_pid" 2>/dev/null || true
+    if [[ -n "$boot_pid" ]]; then wait "$boot_pid" 2>/dev/null || true; fi
+}
+trap cleanup_emulator EXIT
+(
+    TIMEFORMAT='CI_TIMING emulator-boot %3R seconds'
+    time (
+timeout 180 adb wait-for-device
+booted=false
+for _ in $(seq 1 90); do
+    if [[ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then booted=true; break; fi
+    kill -0 "$emulator_pid" || exit 1
+    sleep 5
+done
+[[ "$booted" == true ]]
+    )
+) &
+boot_pid=$!
 # First compile, lint and assemble the disposable test pair. No artifact published yet.
 TIMEFORMAT='CI_TIMING android-build %3R seconds'
 time bash tests/run_android_build_checks.sh debug
@@ -27,21 +56,9 @@ app_digest=$(sha256sum "$app" | cut -d " " -f1)
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$test"
 "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$app" | grep -F "package: name='com.altamam.app.acceptance'" >/dev/null
 "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$test" | grep -F "package: name='com.altamam.app.acceptance.test'" >/dev/null
-export ANDROID_AVD_HOME="$RUNNER_TEMP/altamam-avd"
-mkdir -p "$ANDROID_AVD_HOME"
-printf 'no\n' | avdmanager create avd -n altamam-ci -k 'system-images;android-35;google_apis;x86_64' --force
-emulator -avd altamam-ci -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -accel on -port 5554 > "$RUNNER_TEMP/altamam-emulator.log" 2>&1 &
-emulator_pid=$!
-export ANDROID_SERIAL=emulator-5554
-trap 'adb emu kill >/dev/null 2>&1 || true; kill "$emulator_pid" 2>/dev/null || true' EXIT
-timeout 180 adb wait-for-device
-booted=false
-for _ in $(seq 1 90); do
-    if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then booted=true; break; fi
-    kill -0 "$emulator_pid" || exit 1
-    sleep 5
-done
-[[ "$booted" == true ]]
+# The isolated APK must be built and verified AND the emulator ready.
+wait "$boot_pid"
+boot_pid=''
 adb shell input keyevent 82
 adb install "$app"
 adb install "$test"

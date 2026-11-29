@@ -1212,3 +1212,11 @@ CI-04/05/06 — reduce duplicate runs and Kotlin/Gradle compiler overhead.
 - Main run 46297137196: host and PostgreSQL passed; first Gradle dependency configuration failed to resolve pinned Android Gradle Plugin 9.3.1. Same source tree passed on PR and branch previously; upstream availability or resolution state is suspected, not proven. No APK built or published.
 - One bounded CI-only retry of the same first dependency configuration using --refresh-dependencies, only on the exact Android plugin resolution error. No retries of lint, compilation, assembly, actual tests or explicit offline mode. Persistent failure remains fatal. No versions, repository URLs or production code changed.
 - Added synthetic regression coverage for transient and persistent resolution failures and offline behavior. Pending full device and CI validation in PR #3; main not directly modified.
+
+[PHASE 96]
+CI-07/08/09 — independent host workers, prerequisite reuse, overlapping emulator boot.
+- CI-04–06 verified by runs 46297220935, 46297221123 and 46297948509; PR #3 merged into main at 36c6759f4d2f024915bcd7995741542f9d4fe6d2. Latest successful timing: host 150.637s (873 Python checks, 78/78 Kotlin suites), Android 435.740s, cloud 15.588s excluding apt; all publication gates passed.
+- CI-07: run two independent workers for six repository suites and five standalone suites; per-worker logs and coverage files, explicit wait for both, fail closed, same compilers and separate JVMs.
+- CI-08: reuse preinstalled PostgreSQL 16 and psycopg 3 only after checking real binaries/versions/import; fallback to the original apt installation and verify again. Real database gates unchanged.
+- CI-09: boot same disposable emulator during Gradle build; wait for bounded readiness and successful build/signature/package checks before any installation. Preserve all device assertions and artifact identity gates.
+- Status: pending full CI verification; elapsed-time savings not yet measured.
