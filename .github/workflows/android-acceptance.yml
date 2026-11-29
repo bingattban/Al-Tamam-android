@@ -20,6 +20,10 @@ on:
         description: Bypass emulator package cache and refresh SDK packages
         type: boolean
         default: false
+      separate_dependency_reports:
+        description: Run four separate Gradle dependency report commands for comparison
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -54,6 +58,7 @@ jobs:
           cache-disabled: ${{ inputs.cold_cache == true }}
       - name: Build one verified acceptance pair without emulator contention
         env:
+          CI_BATCH_DEPENDENCIES: ${{ inputs.separate_dependency_reports != true }}
           CI_GRADLE_PROFILE: ${{ inputs.gradle_profile || 'auto' }}
           CI_REFRESH_ANDROID_SDK: ${{ inputs.cold_sdk == true }}
         run: |
@@ -65,6 +70,7 @@ jobs:
         with:
           name: altamam-input-${{ github.run_attempt }}
           path: ${{ runner.temp }}/altamam-build-input/
+          compression-level: 0 # APK files are already ZIP-compressed
           if-no-files-found: error
           retention-days: 1
   android-device:
@@ -195,6 +201,7 @@ jobs:
         with:
           name: Al-Tamam-Android-test-APK
           path: ${{ runner.temp }}/altamam-test-artifact/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
       - name: Save verified emulator packages from main only

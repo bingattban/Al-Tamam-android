@@ -29,6 +29,8 @@ def collect(log, env):
         "runner_arch": env.get("RUNNER_ARCH", ""),
         "image": env.get("ImageVersion", "unknown"),
         "execution_mode": env.get("CI_TIMING_EXECUTION_MODE", "combined"),
+        "dependency_report_mode": next((line.split(": ", 1)[1] for line in log.splitlines()
+                                        if line.startswith("CI_DEPENDENCY_REPORT_MODE: ")), "separate"),
         "requested_profile": env.get("CI_GRADLE_PROFILE", "auto"),
         "actual_profile": profile[-1][2] if profile else "baseline",
         "logical_cpus": int(profile[-1][0]) if profile else None,
@@ -42,7 +44,7 @@ def collect(log, env):
 def compare(records):
     if len(records) < 3:
         raise ValueError("at least three independent successful runs required")
-    fields = ("source", "execution_mode", "runner_os", "runner_arch", "image", "requested_profile",
+    fields = ("source", "execution_mode", "dependency_report_mode", "runner_os", "runner_arch", "image", "requested_profile",
               "actual_profile", "logical_cpus", "cold_gradle", "cold_sdk", "sdk_cache_hit", "sdk_versions")
     reference = records[0]
     if not re.fullmatch(r"[0-9a-f]{40}", reference["source"]) or reference["image"] == "unknown":

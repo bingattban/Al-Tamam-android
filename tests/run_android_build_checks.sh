@@ -86,6 +86,14 @@ run() {
             printf 'FAIL: %s contains unresolved dependencies; no build acceptance granted.\n' "$label" >&2
             return 1
         fi
+        if [[ " $* " == *" :app:ciAcceptanceDependencies "* ]]; then
+            for configuration in debugCompileClasspath debugRuntimeClasspath debugAndroidTestCompileClasspath debugAndroidTestRuntimeClasspath; do
+                if [[ $(grep -Ec "^${configuration}([[:space:]]|$)" "$log_dir/$label-attempt-$attempt.log" || true) != 1 ]]; then
+                    printf 'FAIL: missing or repeated dependency report: %s\n' "$configuration" >&2
+                    return 1
+                fi
+            done
+        fi
         printf 'PASS: %s\n' "$label"
         return 0
     else
@@ -125,10 +133,16 @@ if [[ "$1" == normal || "$1" == release ]]; then
     printf 'Build commands passed for %s variant of com.altamam.app; signing, APK identity and device tests remain separate.\n' "$1"
     exit 0
 fi
+if [[ "$1" == debug && "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true && "${CI_BATCH_DEPENDENCIES:-false}" == true && $# -eq 1 ]]; then
+    printf '%s\n' 'CI_DEPENDENCY_REPORT_MODE: batch'
+    run compile-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" --init-script tests/ci_dependency_reports.gradle :app:ciAcceptanceDependencies
+else
+    printf '%s\n' 'CI_DEPENDENCY_REPORT_MODE: separate'
 run compile-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugCompileClasspath
 run runtime-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugRuntimeClasspath
 run test-compile-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugAndroidTestCompileClasspath
 run test-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugAndroidTestRuntimeClasspath
+fi
 # Keep all four dependency checks. Combine compile and lint only for the
 # usual CI debug acceptance; assembly remains a separate success-gated call.
 if [[ "$1" == debug ]]; then
