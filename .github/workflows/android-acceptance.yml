@@ -41,7 +41,7 @@ jobs:
           java -version
           kotlinc -version
           TIMEFORMAT='CI_TIMING host-total %3R seconds'
-          time bash tests/run_f_phase_checks.sh
+          time python3 tests/ci_observe.py core bash tests/run_f_phase_checks.sh
   postgres-acceptance:
     uses: ./.github/workflows/cloud-acceptance.yml
   android-build:
@@ -64,7 +64,7 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          bash tests/build_ci_apk_pair.sh
+          python3 tests/ci_observe.py build bash tests/build_ci_apk_pair.sh
       - name: Transfer unaccepted build inputs for current attempt only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -115,7 +115,7 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          bash tests/run_android_ci.sh
+          python3 tests/ci_observe.py "device-${CI_DEVICE_PARTITION}" bash tests/run_android_ci.sh
       - name: Transfer verified partition evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -167,7 +167,7 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           TIMEFORMAT='CI_TIMING android-total %3R seconds'
-          { time bash tests/run_android_ci.sh; } 2>&1 | tee "$RUNNER_TEMP/altamam-ci-timing.log"
+          { time python3 tests/ci_observe.py device-full bash tests/run_android_ci.sh; } 2>&1 | tee "$RUNNER_TEMP/altamam-ci-timing.log"
       - name: Record comparable acceptance timing
         if: ${{ github.event_name != 'pull_request' }}
         env:

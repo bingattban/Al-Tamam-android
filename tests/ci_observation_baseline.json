@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "source": "29bf7d92e25fe88d495912e93ec6addfd81d495d",
+  "run": "46311654782",
+  "attempt": "1",
+  "event": "push",
+  "elapsed_seconds": 452,
+  "job_seconds": {
+    "core": 162,
+    "cloud": 45,
+    "build": 183,
+    "device-attendance": 250,
+    "device-repository": 197,
+    "device-foundation": 143,
+    "android-test-apk": 262
+  },
+  "jobs_success": 7,
+  "scope": "GitHub job timestamps; historical single run, not controlled benchmark. No per-case or resource baseline claimed."
+}

@@ -42,4 +42,4 @@ jobs:
           postgres --version
           /usr/bin/python3 -c 'import psycopg; print("psycopg", psycopg.__version__)'
           TIMEFORMAT='CI_TIMING cloud-total %3R seconds'
-          time bash tests/run_cloud_acceptance.sh /usr/bin/python3 --parallel
+          time /usr/bin/python3 tests/ci_observe.py cloud bash tests/run_cloud_acceptance.sh /usr/bin/python3 --parallel
