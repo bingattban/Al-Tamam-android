@@ -146,15 +146,27 @@ for test in "${host_sources[@]}"; do
     esac
     mark_suite "$name"
 done
+# Independent read-query and alarm compilations have distinct jars and logs.
+(
+    completed="$TMP_DIR/read-alarm-left.completed"
+    : > "$completed"
 kotlinc tests/kotlin_stubs/{AndroidContent,AndroidPackageInfo,AndroidDb,AndroidSqlite,AndroidValues}.kt \
   "$D/model/Models.kt" "$D/data/local/RepositoryReadQueries.kt" "$D/data/local/RepositoryRowMappers.kt" \
   tests/verify_local_read_queries.kt -include-runtime -d "$TMP_DIR/read-queries.jar"
 java -jar "$TMP_DIR/read-queries.jar"
 mark_suite verify_local_read_queries
+) > "$TMP_DIR/read-alarm-left.log" 2>&1 &
+left_pid=$!
+(
+    completed="$TMP_DIR/read-alarm-right.completed"
+    : > "$completed"
 kotlinc tests/rollover_stubs/*.kt "$D"/model/Models.kt "$D"/util/{DateUtils,RolloverScheduler,AppDiagnostics}.kt \
     tests/verify_section_c_closure.kt -include-runtime -d "$TMP_DIR/alarm.jar"
 java -jar "$TMP_DIR/alarm.jar"
 mark_suite verify_section_c_closure
+) > "$TMP_DIR/read-alarm-right.log" 2>&1 &
+right_pid=$!
+finish_pair "$left_pid" "$right_pid" read-alarm
 kotlinc tests/daily_job_stubs/*.kt "$D/util/DailyBackupJob.kt" "$D/util/ReadTaskExecutor.kt" "$D/util/AppDiagnostics.kt" -include-runtime -d "$TMP_DIR/daily-job.jar"
 java -jar "$TMP_DIR/daily-job.jar"
 # CI-06: same real coroutine library, identical ViewModel stub and exact union
@@ -197,6 +209,8 @@ bash tests/verify_lifecycle_task_queue.sh
 mark_suite verify_lifecycle_task_queue
 bash tests/verify_read_task_executor.sh
 mark_suite verify_read_task_executor
+bash tests/verify_dialog_states.sh
+mark_suite verify_dialog_states
 ) > "$TMP_DIR/standalone-suites-left.log" 2>&1 &
 left_pid=$!
 (
@@ -204,8 +218,6 @@ left_pid=$!
     : > "$completed"
 bash tests/verify_login_coordinator.sh
 mark_suite verify_login_coordinator
-bash tests/verify_dialog_states.sh
-mark_suite verify_dialog_states
 bash tests/verify_guarded_file_transfer.sh
 mark_suite verify_guarded_file_transfer
 ) > "$TMP_DIR/standalone-suites-right.log" 2>&1 &
