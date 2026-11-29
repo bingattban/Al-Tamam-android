@@ -70,13 +70,15 @@ def record(root, name, log, out, env=os.environ):
     payload = dict(pair, partition=name, count=count, log_sha256=hashlib.sha256(data).hexdigest())
     (out/"evidence.json").write_text(json.dumps(payload, sort_keys=True)+"\n", encoding="utf-8")
 
-def aggregate(root, results, env=os.environ):
+def validated_evidence(root, results, env=os.environ):
+    """Return verified, bounded log snapshots and pair identity within one command."""
     pair = verify_pair(root, env)
     partition(GROUPS)
     names = {f"altamam-shard-{pair['attempt']}-{name}" for name in GROUPS}
     if {p.name for p in results.iterdir()} != names:
         raise ValueError("missing, extra or stale partition artifact")
     total = 0
+    logs = {}
     for name in GROUPS:
         folder = results/f"altamam-shard-{pair['attempt']}-{name}"
         log = folder/"instrumentation.log"
@@ -86,15 +88,19 @@ def aggregate(root, results, env=os.environ):
         if json.loads((folder/"evidence.json").read_text(encoding="utf-8")) != payload:
             raise ValueError("partition evidence identity mismatch")
         total += count
+        logs[name] = data
     if total != partition(GROUPS):
         raise ValueError("incomplete device coverage")
-    return total
+    return pair, total, logs
+
+def aggregate(root, results, env=os.environ):
+    return validated_evidence(root, results, env)[1]
 
 def prepare_pr(root, results, out, env=os.environ):
     if env.get("GITHUB_EVENT_NAME") != "pull_request":
         raise ValueError("PR-only preparation is forbidden for main or manual acceptance")
-    pair = verify_pair(root, env)
-    if aggregate(root, results, env) != len(EXPECTED):
+    pair, total, _ = validated_evidence(root, results, env)
+    if total != len(EXPECTED):
         raise ValueError("incomplete partition coverage")
     # A failed reference cannot be replaced using this function outside a PR.
     out.mkdir()
@@ -107,13 +113,12 @@ def prepare_pr(root, results, out, env=os.environ):
     return pair
 
 def summarize(root, results, env=os.environ):
-    total = aggregate(root, results, env)
-    pair = verify_pair(root, env)
+    pair, total, logs = validated_evidence(root, results, env)
     durations = {}
     group_durations = {}
     attendance_details = {}
     for name in GROUPS:
-        log = read_log(results/f"altamam-shard-{pair['attempt']}-{name}"/"instrumentation.log").decode("utf-8")
+        log = logs[name].decode("utf-8")
         measured = {match.group(2): int(match.group(3)) for line in log.splitlines()
                     if (match := MARKER.fullmatch(line)) and match.group(1) == "PASS"}
         group_durations.update(measured)

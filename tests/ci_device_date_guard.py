@@ -37,7 +37,11 @@ def device_epoch():
         raise ValueError("emulator clock differs from runner by more than 30 seconds")
     return epoch
 
-def wait_for_window(now=device_epoch, clock=time.monotonic, sleep=time.sleep):
+def wait_for_window(now=device_epoch, clock=time.monotonic, sleep=time.sleep, max_poll=15):
+    # Poll less frequently when well away from the boundary; every decision
+    # still requires a new validated device epoch before instrumentation.
+    if not isinstance(max_poll, int) or not 1 <= max_poll <= 60:
+        raise ValueError("invalid date polling interval")
     deadline = clock() + WAIT_LIMIT
     while True:
         epoch = now()
@@ -49,7 +53,9 @@ def wait_for_window(now=device_epoch, clock=time.monotonic, sleep=time.sleep):
             raise TimeoutError("no stable Yemen date window within bounded wait")
         print(f"CI_DATE_GUARD: midnight in {remaining:.0f}s; waiting before all checks",
               file=sys.stderr, flush=True)
-        sleep(min(15, remaining + 1, available))
+        # Preserve short polling near midnight and the original bounded deadline.
+        interval = max_poll if remaining > 60 else min(15, max_poll)
+        sleep(min(interval, remaining + 1, available))
 
 def check_date(expected, epoch):
     if official_day(epoch) != expected:
@@ -60,7 +66,7 @@ def main():
             or os.environ.get("ANDROID_SERIAL") != "emulator-5554"):
         raise ValueError("isolated CI emulator required")
     if sys.argv[1:] == ["wait"]:
-        print(wait_for_window())
+        print(wait_for_window(max_poll=60))
     elif len(sys.argv) == 3 and sys.argv[1] == "check":
         check_date(sys.argv[2], device_epoch())
         print("PASS: official Yemen date stable throughout device acceptance")
