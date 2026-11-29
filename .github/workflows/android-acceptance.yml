@@ -15,6 +15,19 @@ on:
         description: CI Gradle resource profile (baseline for comparison)
         type: choice
         options: [auto, baseline]
+        # balanced is a separate manual candidate so the existing profile input stays compatible.
+      balanced_workers:
+        description: Compare three Gradle workers on a sufficiently resourced runner
+        type: boolean
+        default: false
+      strict_configuration_cache:
+        description: Experiment with strict local configuration cache for lint and assembly
+        type: boolean
+        default: false
+      offline_after_reports:
+        description: Experiment with cached dependencies after all online dependency checks
+        type: boolean
+        default: false
         default: auto
       cold_sdk:
         description: Bypass emulator package cache and refresh SDK packages
@@ -58,10 +71,14 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           cache-disabled: ${{ inputs.cold_cache == true }}
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
       - name: Build one verified acceptance pair without emulator contention
         env:
           CI_BATCH_DEPENDENCIES: ${{ inputs.separate_dependency_reports != true }}
-          CI_GRADLE_PROFILE: ${{ inputs.gradle_profile || 'auto' }}
+          CI_GRADLE_PROFILE: ${{ inputs.balanced_workers == true && 'balanced' || inputs.gradle_profile || 'auto' }}
+          CI_GRADLE_CONFIGURATION_CACHE: ${{ inputs.strict_configuration_cache == true }}
+          CI_GRADLE_OFFLINE_AFTER_REPORTS: ${{ inputs.offline_after_reports == true }}
           CI_REFRESH_ANDROID_SDK: ${{ inputs.cold_sdk == true }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
@@ -173,7 +190,7 @@ jobs:
       - name: Record comparable acceptance timing
         if: ${{ github.event_name != 'pull_request' }}
         env:
-          CI_GRADLE_PROFILE: ${{ inputs.gradle_profile || 'auto' }}
+          CI_GRADLE_PROFILE: ${{ inputs.balanced_workers == true && 'balanced' || inputs.gradle_profile || 'auto' }}
           CI_TIMING_EXECUTION_MODE: prebuilt-device
           CI_COLD_GRADLE: ${{ inputs.cold_cache == true }}
           CI_COLD_SDK: ${{ inputs.cold_sdk == true }}

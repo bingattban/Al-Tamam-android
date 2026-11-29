@@ -11,6 +11,16 @@ case "$1" in
     *) usage ;;
 esac
 args=(--console=plain)
+cc_mode=false
+reuse_mode=false
+# Experimental options are strictly opt-in on manual isolated CI only.
+if [[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "$1" == debug && $# -eq 1 ]]; then
+    cc_mode=${CI_GRADLE_CONFIGURATION_CACHE:-false}
+    reuse_mode=${CI_GRADLE_OFFLINE_AFTER_REPORTS:-false}
+    for flag in "$cc_mode" "$reuse_mode"; do
+        [[ "$flag" == true || "$flag" == false ]] || { echo 'Invalid Gradle experiment flag' >&2; exit 2; }
+    done
+fi
 # CI caches Gradle dependencies, not prior task outputs or test results.
 # A bounded tuning policy: select the larger heap only on a roomy Linux runner.
 # Arguments are numbers (logical CPUs and available KiB); no machine identifiers.
@@ -51,8 +61,32 @@ if [[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true ]]; then
                     args+=('--max-workers=4' '-Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8')
                 fi
                 ;;
+            balanced)
+                # Candidate: avoid CPU contention without changing task inventory.
+                # Fall back to baseline if the host cannot safely run three workers.
+                cpus=$(nproc)
+                available_kib=$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo)
+                if [[ -r /sys/fs/cgroup/memory.max && -r /sys/fs/cgroup/memory.current ]]; then
+                    limit=$(cat /sys/fs/cgroup/memory.max)
+                    used=$(cat /sys/fs/cgroup/memory.current)
+                    if [[ "$limit" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ ]]; then
+                        remaining=$(( (limit - used) / 1024 ))
+                        if (( remaining < 0 )); then remaining=0; fi
+                        if [[ "$available_kib" =~ ^[0-9]+$ ]] && (( remaining < available_kib )); then
+                            available_kib=$remaining
+                        fi
+                    fi
+                fi
+                profile=baseline
+                if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "$cpus" =~ ^[0-9]+$ && "$available_kib" =~ ^[0-9]+$ ]] &&
+                    (( cpus >= 4 && available_kib >= 10485760 )); then
+                    profile=balanced
+                    args+=('--max-workers=3' '-Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8')
+                fi
+                printf 'CI_GRADLE_RESOURCES cpu=%s available_kib=%s profile=%s\n' "$cpus" "$available_kib" "$profile"
+                ;;
             baseline) printf '%s\n' 'CI_GRADLE_PROFILE: baseline' ;;
-            *) printf '%s\n' 'Invalid CI_GRADLE_PROFILE; expected auto or baseline.' >&2; exit 2 ;;
+            *) printf '%s\n' 'Invalid CI_GRADLE_PROFILE; expected auto, baseline or balanced.' >&2; exit 2 ;;
         esac
     fi
 fi
@@ -78,9 +112,19 @@ run() {
     printf '\n== %s ==\n' "$label"
     local TIMEFORMAT="CI_TIMING gradle-$label %3R seconds"
     local attempt=1
-    local -a retry_args=()
+    local -a retry_args=() task_args=("${args[@]}")
+    if [[ "$label" == lint || "$label" == assemble ]]; then
+        if [[ "$cc_mode" == true ]]; then
+            task_args=()
+            for arg in "${args[@]}"; do
+                [[ "$arg" == --no-configuration-cache ]] || task_args+=("$arg")
+            done
+            task_args+=(--configuration-cache --configuration-cache-problems=fail)
+        fi
+        if [[ "$reuse_mode" == true ]]; then task_args+=(--offline); fi
+    fi
     while :; do
-    if time bash ./gradlew "${args[@]}" "${retry_args[@]}" "$@" 2>&1 | tee "$log_dir/$label-attempt-$attempt.log"; then
+    if time bash ./gradlew "${task_args[@]}" "${retry_args[@]}" "$@" 2>&1 | tee "$log_dir/$label-attempt-$attempt.log"; then
         # Gradle's dependency report may exit successfully despite unresolved entries.
         if [[ "$label" == *-dependencies ]] && grep -Eq '(^|[[:space:]])FAILED([[:space:]]|$)' "$log_dir/$label-attempt-$attempt.log"; then
             printf 'FAIL: %s contains unresolved dependencies; no build acceptance granted.\n' "$label" >&2
@@ -113,6 +157,7 @@ run() {
     fi
     done
 }
+printf 'CI_GRADLE_EXPERIMENT configuration_cache=%s offline_after_reports=%s\n' "$cc_mode" "$reuse_mode"
 run toolchain --version
 # Normal and release are build-only checks. Never run instrumentation against
 # the real application ID. Release remains unsigned in this disposable workspace.
