@@ -44,3 +44,13 @@ class Observability(unittest.TestCase):
         self.assertIn("ci_parallel_evidence.py aggregate",w)
         self.assertIn("sha256sum -c SHA256SUMS.txt",w)
         self.assertNotIn("continue-on-error",w)
+
+    def test_source_package_preflight_before_gradle(self):
+        workflow=(ROOT/".github/workflows/android-acceptance.yml").read_text()
+        build=workflow.split("  android-build:\n",1)[1].split("  android-device:\n",1)[0]
+        self.assertLess(build.index("verify_acceptance_06j.AcceptanceIsolation.test_source_package_has_one_cumulative_history_and_no_phase_documents"),
+                        build.index("Restore Gradle dependencies and wrapper"))
+        self.assertLess(build.index("Restore Gradle dependencies and wrapper"),
+                        build.index("bash tests/build_ci_apk_pair.sh"))
+        self.assertFalse((ROOT/"tests/CI_OBSERVABILITY.md").exists())
+        self.assertIn("[PHASE 112–114 | CI observability]",(ROOT/"DEVELOPMENT_HISTORY.txt").read_text(encoding="utf-8"))
