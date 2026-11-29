@@ -11,6 +11,10 @@ case "$1" in
     *) usage ;;
 esac
 args=(--console=plain)
+# CI caches Gradle dependencies, not prior task outputs or test results.
+if [[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true ]]; then
+    args+=(--no-build-cache --no-configuration-cache)
+fi
 if [[ $# -eq 2 ]]; then
     [[ "$2" == --offline ]] || usage
     args+=(--offline)
@@ -31,7 +35,8 @@ printf 'Build evidence directory: %s\n' "$log_dir"
 run() {
     local label=$1; shift
     printf '\n== %s ==\n' "$label"
-    if bash ./gradlew "${args[@]}" "$@" 2>&1 | tee "$log_dir/$label.log"; then
+    local TIMEFORMAT="CI_TIMING gradle-$label %3R seconds"
+    if time bash ./gradlew "${args[@]}" "$@" 2>&1 | tee "$log_dir/$label.log"; then
         # Gradle's dependency report may exit successfully despite unresolved entries.
         if [[ "$label" == *-dependencies ]] && grep -Eq '(^|[[:space:]])FAILED([[:space:]]|$)' "$log_dir/$label.log"; then
             printf 'FAIL: %s contains unresolved dependencies; no build acceptance granted.\n' "$label" >&2
