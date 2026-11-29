@@ -1220,3 +1220,16 @@ CI-07/08/09 — independent host workers, prerequisite reuse, overlapping emulat
 - CI-08: reuse preinstalled PostgreSQL 16 and psycopg 3 only after checking real binaries/versions/import; fallback to the original apt installation and verify again. Real database gates unchanged.
 - CI-09: boot same disposable emulator during Gradle build; wait for bounded readiness and successful build/signature/package checks before any installation. Preserve all device assertions and artifact identity gates.
 - Status: pending full CI verification; elapsed-time savings not yet measured.
+
+[PHASE 97]
+CI-10 — acceptance equivalence audit and measured performance review.
+- Phase 96 run 46299014742 and previous main run 46298785049 passed all gates and APK publication; PR #4 merged into main at 66831fe448489ea376905732f1a11329fb36a818.
+- Compared full non-truncated Git trees at 21524b2aed5c01953cdf6d32fa66d50038f230b2 (pre-optimization) and 66831fe448489ea376905732f1a11329fb36a818. Zero removed files; zero production app/src/main changes. Original Kotlin verify suites: 78, current: 78. Original Python verify modules: 136, current: 140 before this phase. The original methods in the three modified Python gate modules remain present. The device Excel assertion correction checks the employee ID and day heading before exact status comparison; named device diagnostics preserve all 15 groups.
+- CI-10 adds baseline inventory guard (275 original acceptance/SQL files), original method checks, and runtime gate contract checks. These are additive, not a substitute for real execution. Future intentional replacement requires an explicit reviewed baseline update.
+- Successful measured runs (seconds, script time; cloud excludes apt; runner and cache conditions vary):
+  46295682673 (CI-01–03): host 224.468, Android 467.810, cloud 11.923, Python 865, Kotlin 78/78.
+  46297948509 (CI-04–06): host 150.637, Android 435.740, cloud 15.588, Python 873, Kotlin 78/78.
+  46298785049 (CI-04–06 main): host 150.030, Android 642.915, cloud 19.430, Python 873, Kotlin 78/78.
+  46299014742 (CI-07–09): host 139.285, Android 456.529, cloud 12.348, Python 876, Kotlin 78/78, emulator boot 50.080 concurrent with build.
+- Host observed reduction from 224.468 to 139.285 seconds (~37.9%). Android time varies substantially; no claim of a reproducible end-to-end reduction or causal benchmark. The original pre-CI-01 run lacks comparable timing evidence. Retain full instrumentation, isolated database, exact checksum and publication gate.
+- Status: CI-10 implementation ready for PR validation. Final approval requires new successful run and post-merge main verification.
