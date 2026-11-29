@@ -72,7 +72,13 @@ run compile-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app
 run runtime-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugRuntimeClasspath
 run test-compile-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugAndroidTestCompileClasspath
 run test-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugAndroidTestRuntimeClasspath
-run kotlin-compile -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:compileDebugKotlin
-run lint -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:lintDebug
+# Keep all four dependency checks. Combine compile and lint only for the
+# usual CI debug acceptance; assembly remains a separate success-gated call.
+if [[ "$1" == debug ]]; then
+    run lint -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:compileDebugKotlin :app:lintDebug
+else
+    run kotlin-compile -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:compileDebugKotlin
+    run lint -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:lintDebug
+fi
 run assemble -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:assembleDebug :app:assembleDebugAndroidTest
 printf '%s\n' 'Build commands passed for isolated com.altamam.app.acceptance; inspect dependency reports, APK and actual device tests separately.'

@@ -38,7 +38,10 @@ class CiPublishGateTests(unittest.TestCase):
 
     def test_all_source_changes_trigger_and_artifact_has_commit_provenance(self):
         self.assertNotIn('paths:', self.workflow)
-        self.assertIn("branches: [main, 'test-phase*']", self.workflow)
+        self.assertIn('branches: [main]', self.workflow)
+        self.assertNotIn("'test-phase*'", self.workflow)
+        self.assertIn('pull_request:', self.workflow)
+        self.assertIn('workflow_dispatch:', self.workflow)
         self.assertIn('GITHUB_SHA:?Commit identity required', self.script)
         self.assertIn('[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]', self.script)
         self.assertLess(self.script.index('app_digest=$(sha256sum'), self.script.index('adb install "$app"'))

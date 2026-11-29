@@ -59,6 +59,26 @@ fi
         self.assertIn(':app:assembleRelease', calls[5])
         self.assertTrue(all('-PsqlcipherProbe=false' in call for call in calls[1:]))
 
+    def test_debug_combines_compile_and_lint_but_preserves_assembly_gate(self):
+        proc, calls = self.run_gate('debug')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(calls), 7)
+        for index, config in enumerate(('debugCompileClasspath', 'debugRuntimeClasspath',
+                                        'debugAndroidTestCompileClasspath', 'debugAndroidTestRuntimeClasspath'), 1):
+            self.assertIn(config, calls[index])
+        self.assertIn(':app:compileDebugKotlin', calls[5])
+        self.assertIn(':app:lintDebug', calls[5])
+        self.assertIn(':app:assembleDebugAndroidTest', calls[6])
+        self.assertTrue(all('-PacceptanceSandbox=true' in call for call in calls[1:]))
+
+    def test_debug_lint_failure_never_assembles(self):
+        self.env['FAIL_LINT'] = '1'
+        proc, calls = self.run_gate('debug')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(len(calls), 6)
+        self.assertFalse(any(':app:assemble' in call for call in calls))
+        self.assertNotIn('Build commands passed', proc.stdout)
+
     def test_probe_remains_isolated(self):
         proc, calls = self.run_gate('probe')
         self.assertEqual(proc.returncode, 0, proc.stderr)

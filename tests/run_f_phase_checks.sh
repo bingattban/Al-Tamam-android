@@ -119,32 +119,36 @@ java -jar "$TMP_DIR/alarm.jar"
 mark_suite verify_section_c_closure
 kotlinc tests/daily_job_stubs/*.kt "$D/util/DailyBackupJob.kt" "$D/util/ReadTaskExecutor.kt" "$D/util/AppDiagnostics.kt" -include-runtime -d "$TMP_DIR/daily-job.jar"
 java -jar "$TMP_DIR/daily-job.jar"
-bash tests/verify_home_viewmodel.sh
-mark_suite verify_home_viewmodel
-bash tests/verify_monthly_viewmodel.sh
-mark_suite verify_monthly_viewmodel
-bash tests/verify_daily_viewmodel.sh
-mark_suite verify_daily_viewmodel
-bash tests/verify_correction_viewmodel.sh
-mark_suite verify_correction_viewmodel
-bash tests/verify_personnel_viewmodel.sh
-mark_suite verify_personnel_viewmodel
-bash tests/verify_catalog_viewmodel.sh
-mark_suite verify_catalog_viewmodel
-bash tests/verify_reporting_viewmodels.sh
-mark_suite verify_reporting_viewmodels
-bash tests/verify_excel_import_viewmodel.sh
-mark_suite verify_excel_import_viewmodel
-bash tests/verify_users_viewmodel.sh
-mark_suite verify_users_viewmodel
-bash tests/verify_notifications_viewmodel.sh
-mark_suite verify_notifications_viewmodel
-bash tests/verify_audit_viewmodel.sh
-mark_suite verify_audit_viewmodel
-bash tests/verify_backup_viewmodel.sh
-mark_suite verify_backup_viewmodel
-bash tests/verify_settings_viewmodel.sh
-mark_suite verify_settings_viewmodel
+# CI-06: same real coroutine library, identical ViewModel stub and exact union
+# of the standalone script source sets. Each test still gets a separate JVM.
+KOTLIN_BIN=$(readlink -f "$(command -v kotlinc)")
+COROUTINES_JAR="${COROUTINES_JAR:-$(dirname "$KOTLIN_BIN")/../lib/kotlinx-coroutines-core-jvm.jar}"
+[[ -f "$COROUTINES_JAR" ]] || { echo 'Set COROUTINES_JAR to a real kotlinx-coroutines-core-jvm jar' >&2; exit 1; }
+viewmodel_sources=(
+    tests/verify_home_viewmodel.kt
+    tests/verify_monthly_viewmodel.kt
+    tests/verify_daily_viewmodel.kt
+    tests/verify_correction_viewmodel.kt
+    tests/verify_personnel_viewmodel.kt
+    tests/verify_catalog_viewmodel.kt
+    tests/verify_reporting_viewmodels.kt
+    tests/verify_excel_import_viewmodel.kt
+    tests/verify_users_viewmodel.kt
+    tests/verify_notifications_viewmodel.kt
+    tests/verify_audit_viewmodel.kt
+    tests/verify_backup_viewmodel.kt
+    tests/verify_settings_viewmodel.kt
+)
+kotlinc -classpath "$COROUTINES_JAR" tests/home_vm_stubs/ViewModel.kt "$D"/model/*.kt \
+  "$D"/ui/state/{HomeViewModel,MonthlyRosterViewModel,TabStateStore,DailyAttendanceViewModel,DailySelectionPolicy,CorrectionViewModel,PersonnelViewModel,CatalogViewModel,ReportsViewModel,CalendarAnalyticsViewModel,ExcelImportViewModel,UsersViewModel,NotificationsViewModel,AuditLogViewModel,BackupViewModel,SettingsViewModel}.kt \
+  "$D"/util/{DateUtils,QuickAttendanceParser,AlertPresentationPolicy}.kt \
+  "${viewmodel_sources[@]}" -include-runtime -d "$TMP_DIR/viewmodels.jar"
+for test in "${viewmodel_sources[@]}"; do
+    name=$(basename "$test" .kt)
+    printf '\n%s\n' "Running $name"
+    java -cp "$TMP_DIR/viewmodels.jar:$COROUTINES_JAR" "${name^}Kt"
+    mark_suite "$name"
+done
 bash tests/verify_lifecycle_task_queue.sh
 mark_suite verify_lifecycle_task_queue
 bash tests/verify_read_task_executor.sh

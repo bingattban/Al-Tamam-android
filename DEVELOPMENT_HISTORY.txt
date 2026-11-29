@@ -1193,3 +1193,11 @@ CI-01/02/03 — قياس الزمن، تشغيل بوابات القبول با�
 - Run 46293364987: device checks 1–7 passed, MandatorySecondChecks failed at line 95 (T20/T22 exported worksheet). Host and PostgreSQL gates passed.
 - Root mismatch: the assertion used hard-coded row 3, although ExcelHelper writes the first employee in row 2; row 3 is metadata for a one-employee export. Derive the row from the exact roster order, verify employee code and day heading, then retain exact status-symbol comparison for every recorded day.
 - Added host XLSX regression for single and multiple employee rows and separate metadata. No production exporter, attendance policy, test isolation or acceptance criteria changed. Full device acceptance and publication gate remain pending.
+
+[PHASE 95]
+CI-04/05/06 — reduce duplicate runs and Kotlin/Gradle compiler overhead.
+- Previous batch passed all jobs and APK publication in run 46294601284; PR #2 merged into test-phase93, main acceptance pending.
+- CI-04: full PR checks and main push checks remain; standalone branches use manual dispatch. No path filters. No cancellation of required jobs.
+- CI-05: debug compile + lint share one Gradle invocation (8 to 7); four dependency reports and separate assembly remain mandatory. Normal, release and SQLCipher probe paths unchanged.
+- CI-06: 13 compatible ViewModel suites compile as one jar with the exact union of sources, then run individually in fresh JVMs. Standalone scripts remain; coverage checker still rejects missing or repeated suites. New regression checks compare source inventory and stop-on-failure behavior.
+- Status: implementation pending full CI verification; no measured speedup claimed.
