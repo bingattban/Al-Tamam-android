@@ -12,8 +12,49 @@ case "$1" in
 esac
 args=(--console=plain)
 # CI caches Gradle dependencies, not prior task outputs or test results.
+# A bounded tuning policy: select the larger heap only on a roomy Linux runner.
+# Arguments are numbers (logical CPUs and available KiB); no machine identifiers.
+ci_gradle_profile() {
+    local cpus=$1 available_kib=$2
+    if [[ "$cpus" =~ ^[0-9]+$ && "$available_kib" =~ ^[0-9]+$ ]] &&
+       (( cpus >= 4 && available_kib >= 10485760 )); then
+        printf '%s\n' tuned
+    else
+        printf '%s\n' baseline
+    fi
+}
+
 if [[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true ]]; then
     args+=(--no-build-cache --no-configuration-cache)
+    # Only the isolated debug acceptance run is eligible. All other modes,
+    # including normal/release/probe and phone IDE builds, retain their settings.
+    if [[ "$1" == debug ]]; then
+        case "${CI_GRADLE_PROFILE:-baseline}" in
+            auto)
+                cpus=$(nproc)
+                available_kib=$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo)
+                # Respect a tighter cgroup v2 memory budget when one is present.
+                if [[ -r /sys/fs/cgroup/memory.max && -r /sys/fs/cgroup/memory.current ]]; then
+                    limit=$(cat /sys/fs/cgroup/memory.max)
+                    used=$(cat /sys/fs/cgroup/memory.current)
+                    if [[ "$limit" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ ]]; then
+                        remaining=$(( (limit - used) / 1024 ))
+                        if (( remaining < 0 )); then remaining=0; fi
+                        if [[ "$available_kib" =~ ^[0-9]+$ ]] && (( remaining < available_kib )); then
+                            available_kib=$remaining
+                        fi
+                    fi
+                fi
+                profile=$(ci_gradle_profile "$cpus" "$available_kib")
+                printf 'CI_GRADLE_RESOURCES cpu=%s available_kib=%s profile=%s\n' "$cpus" "$available_kib" "$profile"
+                if [[ "$profile" == tuned ]]; then
+                    args+=('--max-workers=4' '-Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8')
+                fi
+                ;;
+            baseline) printf '%s\n' 'CI_GRADLE_PROFILE: baseline' ;;
+            *) printf '%s\n' 'Invalid CI_GRADLE_PROFILE; expected auto or baseline.' >&2; exit 2 ;;
+        esac
+    fi
 fi
 if [[ $# -eq 2 ]]; then
     [[ "$2" == --offline ]] || usage
