@@ -43,10 +43,21 @@ done
 ) &
 boot_pid=$!
 # First compile, lint and assemble the disposable test pair. No artifact published yet.
+partition_name="${CI_DEVICE_PARTITION:-full}"
+case "$partition_name" in full|attendance|repository|foundation) ;; *) exit 2 ;; esac
+[[ "$partition_name" == full || -n "${CI_PREBUILT_DIR:-}" ]] || exit 2
+if [[ -n "${CI_PREBUILT_DIR:-}" ]]; then
+    python3 tests/ci_parallel_evidence.py verify-pair "$CI_PREBUILT_DIR"
+    app="$CI_PREBUILT_DIR/app.apk"
+    test="$CI_PREBUILT_DIR/test.apk"
+    # Shared compile/lint timings belong to the one build job, not this device.
+    cat "$CI_PREBUILT_DIR/build-timing.log"
+else
 TIMEFORMAT='CI_TIMING android-build %3R seconds'
 time bash tests/run_android_build_checks.sh debug
 app=app/build/outputs/apk/debug/app-debug.apk
 test=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+fi
 [[ -s "$app" && -s "$test" ]]
 : "${GITHUB_SHA:?Commit identity required}"
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -64,7 +75,13 @@ adb install "$app"
 adb install "$test"
 log="$RUNNER_TEMP/altamam-instrumentation.log"
 TIMEFORMAT='CI_TIMING instrumentation %3R seconds'
-time timeout 600 adb shell am instrument -w -r com.altamam.app.acceptance.test/com.altamam.app.FoundationInstrumentation | tee "$log"
+instrumentation_args=()
+if [[ "$partition_name" != full ]]; then instrumentation_args=(-e ci_partition "$partition_name"); fi
+time timeout 600 adb shell am instrument -w -r "${instrumentation_args[@]}" com.altamam.app.acceptance.test/com.altamam.app.FoundationInstrumentation | tee "$log"
+if [[ "$partition_name" != full ]]; then
+    python3 tests/ci_parallel_evidence.py record "$CI_PREBUILT_DIR" "$partition_name" "$log" "$RUNNER_TEMP/altamam-shard-evidence"
+    exit 0
+fi
 # am instrument may return 0 even if assertions fail: require explicit success.
 [[ $(grep -Fc 'PASS: fresh V8, corruption preservation' "$log" || true) == 1 ]]
 [[ $(grep -Ec '^INSTRUMENTATION_CODE: -1[[:space:]]*$' "$log" || true) == 1 ]]

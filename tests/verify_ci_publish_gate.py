@@ -12,18 +12,21 @@ class CiPublishGateTests(unittest.TestCase):
 
     def test_parallel_gates_and_required_publish_dependencies(self):
         core = self.workflow.split('  android-core:\n', 1)[1].split('  postgres-acceptance:\n', 1)[0]
-        cloud = self.workflow.split('  postgres-acceptance:\n', 1)[1].split('  android-test-apk:\n', 1)[0]
+        cloud = self.workflow.split('  postgres-acceptance:\n', 1)[1].split('  android-build:\n', 1)[0]
         final = self.workflow.split('  android-test-apk:\n', 1)[1]
         self.assertIn('bash tests/run_f_phase_checks.sh', core)
         self.assertNotIn('needs:', core + cloud)
         self.assertIn('uses: ./.github/workflows/cloud-acceptance.yml', cloud)
-        self.assertNotIn('needs:', final)
+        self.assertIn('needs: android-build', final)
+        self.assertIn('needs: android-build', self.workflow.split('  android-device:\n', 1)[1].split('  android-test-apk:\n', 1)[0])
         self.assertIn('actions: read', final)
         self.assertIn('run: python3 tests/wait_ci_gates.py', final)
         self.assertLess(final.index('sha256sum -c SHA256SUMS.txt'), final.index('run: python3 tests/wait_ci_gates.py'))
         self.assertLess(final.index('run: python3 tests/wait_ci_gates.py'), final.index('actions/upload-artifact@'))
         self.assertIn('if: ${{ success() }}', final)
-        self.assertEqual(self.workflow.count('actions/upload-artifact@'), 1)
+        self.assertEqual(self.workflow.count('actions/upload-artifact@'), 3)
+        self.assertIn('python3 tests/ci_parallel_evidence.py aggregate', final)
+        self.assertLess(final.index('python3 tests/ci_parallel_evidence.py aggregate'), final.index('actions/upload-artifact@'))
         self.assertNotIn('upload-artifact', core + cloud)
         self.assertLess(final.index('bash tests/run_android_ci.sh'), final.index('sha256sum -c SHA256SUMS.txt'))
         self.assertLess(final.index('sha256sum -c SHA256SUMS.txt'), final.index('actions/upload-artifact@'))
@@ -32,7 +35,7 @@ class CiPublishGateTests(unittest.TestCase):
         for text in ('continue-on-error', 'always()', 'pull_request_target', 'secrets.', 'permissions: write-all'):
             self.assertNotIn(text, self.workflow)
         self.assertIn('permissions:\n  contents: read', self.workflow)
-        self.assertEqual(self.workflow.count('persist-credentials: false'), 2)
+        self.assertEqual(self.workflow.count('persist-credentials: false'), 4)
         self.assertIn('pull_request:', self.workflow)
         self.assertIn('workflow_dispatch:', self.workflow)
 

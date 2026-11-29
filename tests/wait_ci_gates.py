@@ -8,12 +8,12 @@ from urllib.request import Request, urlopen
 REQUIRED = ("android-core", "postgres-acceptance / postgres-acceptance")
 
 
-def evaluate(payload, run_id, attempt):
+def evaluate(payload, run_id, attempt, required=REQUIRED):
     jobs = payload["jobs"]
     if payload["total_count"] != len(jobs):
         raise ValueError("Incomplete job inventory")
     pending = []
-    for name in REQUIRED:
+    for name in required:
         matches = [j for j in jobs if j["name"] == name]
         if len(matches) > 1:
             raise ValueError("Duplicate gate: " + name)
@@ -31,6 +31,11 @@ def evaluate(payload, run_id, attempt):
 
 
 def main():
+    required = REQUIRED
+    if sys.argv[1:] == ["--parallel"]:
+        required += ("android-build", "android-device / attendance", "android-device / repository", "android-device / foundation")
+    elif sys.argv[1:]:
+        raise ValueError("invalid gate mode")
     run_id = int(os.environ["GITHUB_RUN_ID"])
     attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
     repo = os.environ["GITHUB_REPOSITORY"]
@@ -45,7 +50,7 @@ def main():
     deadline = start + 1800
     while time.monotonic() < deadline:
         with urlopen(request, timeout=20) as response:
-            pending = evaluate(json.load(response), run_id, attempt)
+            pending = evaluate(json.load(response), run_id, attempt, required)
         if not pending:
             print(f"PASS: all sibling gates succeeded; CI_TIMING gate-wait {time.monotonic()-start:.3f} seconds")
             return
