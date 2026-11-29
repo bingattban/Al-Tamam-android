@@ -1207,3 +1207,8 @@ CI-04/05/06 — reduce duplicate runs and Kotlin/Gradle compiler overhead.
 - Root cause: Bash command -v kotlinc selected the timing wrapper function rather than the executable. Resolve the installed compiler with type -P, then readlink -f; preserve explicit COROUTINES_JAR override and fail closed if absent.
 - Added regression for shadowed compiler name, symlinked installation, explicit override and missing jar. Existing 13 ViewModel suites, coverage checks and all acceptance criteria remain mandatory.
 - PR #1 (Phase 93 + CI-01–03) passed run 46295682673 and merged into main at 54bec60daeb3097ac3b3f06c6a7aef5fbea0be4a. PR #3 remains unmerged pending fresh full validation against main.
+
+[CI dependency resilience | Phase 95 follow-up]
+- Main run 46297137196: host and PostgreSQL passed; first Gradle dependency configuration failed to resolve pinned Android Gradle Plugin 9.3.1. Same source tree passed on PR and branch previously; upstream availability or resolution state is suspected, not proven. No APK built or published.
+- One bounded CI-only retry of the same first dependency configuration using --refresh-dependencies, only on the exact Android plugin resolution error. No retries of lint, compilation, assembly, actual tests or explicit offline mode. Persistent failure remains fatal. No versions, repository URLs or production code changed.
+- Added synthetic regression coverage for transient and persistent resolution failures and offline behavior. Pending full device and CI validation in PR #3; main not directly modified.

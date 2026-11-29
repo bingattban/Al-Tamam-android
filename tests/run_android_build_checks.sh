@@ -36,17 +36,33 @@ run() {
     local label=$1; shift
     printf '\n== %s ==\n' "$label"
     local TIMEFORMAT="CI_TIMING gradle-$label %3R seconds"
-    if time bash ./gradlew "${args[@]}" "$@" 2>&1 | tee "$log_dir/$label.log"; then
+    local attempt=1
+    local -a retry_args=()
+    while :; do
+    if time bash ./gradlew "${args[@]}" "${retry_args[@]}" "$@" 2>&1 | tee "$log_dir/$label-attempt-$attempt.log"; then
         # Gradle's dependency report may exit successfully despite unresolved entries.
-        if [[ "$label" == *-dependencies ]] && grep -Eq '(^|[[:space:]])FAILED([[:space:]]|$)' "$log_dir/$label.log"; then
+        if [[ "$label" == *-dependencies ]] && grep -Eq '(^|[[:space:]])FAILED([[:space:]]|$)' "$log_dir/$label-attempt-$attempt.log"; then
             printf 'FAIL: %s contains unresolved dependencies; no build acceptance granted.\n' "$label" >&2
             return 1
         fi
         printf 'PASS: %s\n' "$label"
+        return 0
     else
+        # Retry only initial CI dependency configuration, never a test, lint,
+        # assembly, unresolved dependency report or explicitly offline build.
+        if [[ "$attempt" == 1 && "$label" == compile-dependencies &&
+              "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true &&
+              " ${args[*]} " != *" --offline "* ]] &&
+           grep -Fq 'could not resolve plugin artifact '\''com.android.application:com.android.application.gradle.plugin:' "$log_dir/$label-attempt-$attempt.log"; then
+            printf '%s\n' 'CI_RECOVERY: Android plugin resolution failed; one refresh of the same pinned dependencies.' >&2
+            attempt=2
+            retry_args=(--refresh-dependencies)
+            continue
+        fi
         printf 'FAIL: %s; no build acceptance granted.\n' "$label" >&2
         return 1
     fi
+    done
 }
 run toolchain --version
 # Normal and release are build-only checks. Never run instrumentation against
