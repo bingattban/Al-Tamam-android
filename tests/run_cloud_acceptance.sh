@@ -13,8 +13,10 @@ if [[ $(id -u) == 0 ]]; then
 fi
 log=$(mktemp)
 trap 'rm -f -- "$log"' EXIT
-"$python_bin" -m unittest discover -s tests -p 'verify_*.py' -v
-"$python_bin" tests/run_cloud_sql_checks.py --with-gateway 2>&1 | tee "$log"
+TIMEFORMAT='CI_TIMING cloud-python %3R seconds'
+time "$python_bin" -m unittest discover -s tests -p 'verify_*.py' -v
+TIMEFORMAT='CI_TIMING cloud-postgres %3R seconds'
+time "$python_bin" tests/run_cloud_sql_checks.py --with-gateway 2>&1 | tee "$log"
 for marker in \
     'PASS: 11 schema files and 11 SQL fixture suites' \
     'PASS: real gateway normal/override, commit failure, rollback, contention and replay'; do

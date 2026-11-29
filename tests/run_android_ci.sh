@@ -9,14 +9,20 @@ cd "$(dirname "$0")/.."
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 # Install exact compile SDK and a disposable x86_64 emulator image.
 (set +o pipefail; yes | sdkmanager --licenses >/dev/null)
-sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+TIMEFORMAT='CI_TIMING android-sdk-install %3R seconds'
+time sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
 [[ -e /dev/kvm ]] || { echo 'KVM unavailable; device acceptance not run'; exit 2; }
 sudo chmod 666 /dev/kvm
 # First compile, lint and assemble the disposable test pair. No artifact published yet.
-bash tests/run_android_build_checks.sh debug
+TIMEFORMAT='CI_TIMING android-build %3R seconds'
+time bash tests/run_android_build_checks.sh debug
 app=app/build/outputs/apk/debug/app-debug.apk
 test=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 [[ -s "$app" && -s "$test" ]]
+: "${GITHUB_SHA:?Commit identity required}"
+[[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+app_digest=$(sha256sum "$app" | cut -d " " -f1)
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$app"
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$test"
 "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$app" | grep -F "package: name='com.altamam.app.acceptance'" >/dev/null
@@ -40,7 +46,8 @@ adb shell input keyevent 82
 adb install "$app"
 adb install "$test"
 log="$RUNNER_TEMP/altamam-instrumentation.log"
-timeout 600 adb shell am instrument -w -r com.altamam.app.acceptance.test/com.altamam.app.FoundationInstrumentation | tee "$log"
+TIMEFORMAT='CI_TIMING instrumentation %3R seconds'
+time timeout 600 adb shell am instrument -w -r com.altamam.app.acceptance.test/com.altamam.app.FoundationInstrumentation | tee "$log"
 # am instrument may return 0 even if assertions fail: require explicit success.
 [[ $(grep -Fc 'PASS: fresh V8, corruption preservation' "$log" || true) == 1 ]]
 [[ $(grep -Ec '^INSTRUMENTATION_CODE: -1[[:space:]]*$' "$log" || true) == 1 ]]
@@ -49,6 +56,8 @@ if grep -Eq 'FAIL:|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED' "$log"; then 
 out="$RUNNER_TEMP/altamam-test-artifact"
 [[ ! -e "$out" && ! -L "$out" ]] || { echo 'Stale artifact directory forbidden'; exit 2; }
 mkdir "$out"
-cp "$app" "$out/Al-Tamam-V8-Phase92-acceptance-debug.apk"
-(cd "$out" && sha256sum Al-Tamam-V8-Phase92-acceptance-debug.apk > SHA256SUMS.txt)
+cp "$app" "$out/Al-Tamam-V8-Phase93-acceptance-debug.apk"
+[[ "$(sha256sum "$out/Al-Tamam-V8-Phase93-acceptance-debug.apk" | cut -d " " -f1)" == "$app_digest" ]]
+printf "%s\n" "$GITHUB_SHA" > "$out/SOURCE_COMMIT.txt"
+(cd "$out" && sha256sum Al-Tamam-V8-Phase93-acceptance-debug.apk > SHA256SUMS.txt)
 echo 'PASS: isolated Android acceptance and APK signature'

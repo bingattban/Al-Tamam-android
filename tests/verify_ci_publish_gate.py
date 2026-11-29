@@ -17,7 +17,11 @@ class CiPublishGateTests(unittest.TestCase):
         self.assertIn('bash tests/run_f_phase_checks.sh', core)
         self.assertNotIn('needs:', core + cloud)
         self.assertIn('uses: ./.github/workflows/cloud-acceptance.yml', cloud)
-        self.assertIn('needs: [android-core, postgres-acceptance]', final)
+        self.assertNotIn('needs:', final)
+        self.assertIn('actions: read', final)
+        self.assertIn('run: python3 tests/wait_ci_gates.py', final)
+        self.assertLess(final.index('sha256sum -c SHA256SUMS.txt'), final.index('run: python3 tests/wait_ci_gates.py'))
+        self.assertLess(final.index('run: python3 tests/wait_ci_gates.py'), final.index('actions/upload-artifact@'))
         self.assertIn('if: ${{ success() }}', final)
         self.assertEqual(self.workflow.count('actions/upload-artifact@'), 1)
         self.assertNotIn('upload-artifact', core + cloud)
@@ -32,11 +36,21 @@ class CiPublishGateTests(unittest.TestCase):
         self.assertIn('pull_request:', self.workflow)
         self.assertIn('workflow_dispatch:', self.workflow)
 
+    def test_all_source_changes_trigger_and_artifact_has_commit_provenance(self):
+        self.assertNotIn('paths:', self.workflow)
+        self.assertIn("branches: [main, 'test-phase*']", self.workflow)
+        self.assertIn('GITHUB_SHA:?Commit identity required', self.script)
+        self.assertIn('[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]', self.script)
+        self.assertLess(self.script.index('app_digest=$(sha256sum'), self.script.index('adb install "$app"'))
+        self.assertIn('== "$app_digest"', self.script)
+        self.assertIn('SOURCE_COMMIT.txt', self.script)
+        self.assertIn('test "$(cat SOURCE_COMMIT.txt)" = "$GITHUB_SHA"', self.workflow)
+
     def test_device_success_required_before_artifact_creation(self):
         for marker in ("grep -Fc 'PASS: fresh V8, corruption preservation'", "grep -Ec '^INSTRUMENTATION_CODE: -1[[:space:]]*$'", 'INSTRUMENTATION_ABORTED', 'Stale artifact directory forbidden'):
             self.assertIn(marker, self.script)
             self.assertLess(self.script.index(marker), self.script.index('cp "$app" "$out/'))
-        self.assertIn('sha256sum Al-Tamam-V8-Phase92-acceptance-debug.apk > SHA256SUMS.txt', self.script)
+        self.assertIn('sha256sum Al-Tamam-V8-Phase93-acceptance-debug.apk > SHA256SUMS.txt', self.script)
 
 
 if __name__ == '__main__':

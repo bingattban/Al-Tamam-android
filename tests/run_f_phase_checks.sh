@@ -1,6 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Time the existing commands without changing arguments, exit status or suite inventory.
+kotlinc() {
+    local output=unknown previous=''
+    for arg in "$@"; do
+        if [[ "$previous" == -d ]]; then output=${arg##*/}; break; fi
+        previous=$arg
+    done
+    local TIMEFORMAT="CI_TIMING kotlinc-$output %3R seconds"
+    time command kotlinc "$@"
+}
+java() {
+    local TIMEFORMAT='CI_TIMING java-execution %3R seconds'
+    time command java "$@"
+}
+bash() {
+    local TIMEFORMAT="CI_TIMING ${1##*/} %3R seconds"
+    time command bash "$@"
+}
+python3() {
+    local TIMEFORMAT="CI_TIMING python-${1##*/} %3R seconds"
+    time command python3 "$@"
+}
 python3 -m unittest discover -s tests -p 'verify_*.py' -v
 D=app/src/main/java/com/altamam/app
 TMP_DIR=$(mktemp -d)

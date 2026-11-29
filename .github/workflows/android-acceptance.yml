@@ -2,17 +2,13 @@ name: Al-Tamam Integration and Test APK
 on:
   push:
     branches: [main, 'test-phase*']
-    paths:
-      - 'app/**'
-      - 'tests/**'
-      - 'server/**'
-      - 'gradle/**'
-      - 'tools/**'
-      - '*.gradle.kts'
-      - 'gradle.properties'
-      - 'gradlew'
   pull_request:
   workflow_dispatch:
+    inputs:
+      cold_cache:
+        description: Disable Gradle cache for comparison
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -29,29 +25,43 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           java -version
           kotlinc -version
-          bash tests/run_f_phase_checks.sh
+          TIMEFORMAT='CI_TIMING host-total %3R seconds'
+          time bash tests/run_f_phase_checks.sh
   postgres-acceptance:
     uses: ./.github/workflows/cloud-acceptance.yml
   android-test-apk:
-    needs: [android-core, postgres-acceptance]
-    if: ${{ success() }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Restore Gradle dependencies and wrapper
+        uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-disabled: ${{ inputs.cold_cache == true }}
       - name: Android build, lint and isolated instrumentation
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          bash tests/run_android_ci.sh
+          TIMEFORMAT='CI_TIMING android-total %3R seconds'
+          time bash tests/run_android_ci.sh
       - name: Verify exact tested APK and checksum
         run: |
           cd "$RUNNER_TEMP/altamam-test-artifact"
           sha256sum -c SHA256SUMS.txt
-          test -s Al-Tamam-V8-Phase92-acceptance-debug.apk
+          test -s Al-Tamam-V8-Phase93-acceptance-debug.apk
+          test "$(cat SOURCE_COMMIT.txt)" = "$GITHUB_SHA"
+      - name: Require both sibling acceptance jobs in the current attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tests/wait_ci_gates.py
       - name: Publish test APK only after all gates succeed
+        if: ${{ success() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Al-Tamam-Android-test-APK
