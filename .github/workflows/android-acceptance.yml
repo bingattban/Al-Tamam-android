@@ -15,6 +15,7 @@ on:
         description: CI Gradle resource profile (baseline for comparison)
         type: choice
         options: [auto, baseline]
+        default: auto
         # balanced is a separate manual candidate so the existing profile input stays compatible.
       balanced_workers:
         description: Compare three Gradle workers on a sufficiently resourced runner
@@ -28,7 +29,6 @@ on:
         description: Experiment with cached dependencies after all online dependency checks
         type: boolean
         default: false
-        default: auto
       cold_sdk:
         description: Bypass emulator package cache and refresh SDK packages
         type: boolean
