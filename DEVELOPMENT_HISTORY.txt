@@ -1233,3 +1233,11 @@ CI-10 — acceptance equivalence audit and measured performance review.
   46299014742 (CI-07–09): host 139.285, Android 456.529, cloud 12.348, Python 876, Kotlin 78/78, emulator boot 50.080 concurrent with build.
 - Host observed reduction from 224.468 to 139.285 seconds (~37.9%). Android time varies substantially; no claim of a reproducible end-to-end reduction or causal benchmark. The original pre-CI-01 run lacks comparable timing evidence. Retain full instrumentation, isolated database, exact checksum and publication gate.
 - Status: CI-10 implementation ready for PR validation. Final approval requires new successful run and post-merge main verification.
+
+[PHASE 98]
+Post-CI-10 optimization — validated SDK reuse and explicit device evidence.
+- Phase 97 accepted: runs 46300193808 and 46300012701 passed all gates; PR #5 merged into main at 1865a3bc3c9575bfae1eba67d0ad8f116ebe179c. Original ten-stage plan implemented and merged, post-merge verification still required.
+- Latest successful PR: 880 Python tests, 78/78 Kotlin suites, 15 device groups; host 137.297 s, Android 370.343 s (SDK 33.770 s, build 190.733 s, instrumentation 133.447 s, overlapping emulator boot 48.793 s). RepositoryAttendanceChecks 73.403 s contains dependent encrypted backup/restore and role transitions, so preserve sequence and security parameters.
+- Reuse already-installed SDK packages only when their metadata and required files match the existing API/build-tools/ABI contract. Install missing packages only and revalidate all; CI_REFRESH_ANDROID_SDK=true forces the original installation path. Record package revisions. Emulator and platform-tools versions remain unpinned as before; installed revisions may differ from newly downloaded ones. Fresh AVD and every actual test remain mandatory. No SDK cache or snapshots introduced.
+- Require all 15 instrumentation START/PASS pairs in exact order before publishing the tested APK; the existing result-code, failure, signature, package, checksum and sibling gates remain mandatory. Added synthetic regression tests for both changes. No production source or existing assertions removed.
+- Pending full CI and timing verification; savings from SDK reuse not yet measured.
