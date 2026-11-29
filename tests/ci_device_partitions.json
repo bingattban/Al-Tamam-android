@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "status": "candidate_partition_full_run_required",
+  "groups": {
+    "attendance": [
+      "RepositoryAttendanceChecks"
+    ],
+    "repository": [
+      "RepositoryFoundationChecks",
+      "MandatoryAttendanceChecks",
+      "MandatorySecondChecks",
+      "MembershipInstrumentationChecks",
+      "QuickAttendanceInstrumentationChecks",
+      "PreLinkRequirementsChecks"
+    ],
+    "foundation": [
+      "exerciseFreshDatabase",
+      "exerciseUpgrade",
+      "ReminderMigrationChecks",
+      "exerciseCorruptionPreservation",
+      "exerciseArabicPdf",
+      "exerciseBackupDirectoryDurability",
+      "exerciseExcelXmlSecurity",
+      "exerciseSyncKeyStore"
+    ]
+  },
+  "notes": "Candidate partitions for future independent fresh emulators. RepositoryAttendanceChecks remains intact because attendance, roles, encrypted backup and restore share state. Full original execution is mandatory until separate emulator jobs and aggregate evidence are validated."
+}

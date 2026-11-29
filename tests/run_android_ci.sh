@@ -71,6 +71,8 @@ time timeout 600 adb shell am instrument -w -r com.altamam.app.acceptance.test/c
 if grep -Eq 'FAIL:|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED' "$log"; then exit 1; fi
 # Require evidence of every named check, once and in the registered order.
 python3 tests/verify_device_completion.py "$log"
+# Validate candidate shard coverage against the same complete device run.
+python3 tests/ci_device_partitions.py "$log"
 # Only expose a signed, isolated APK after real device checks passed.
 out="$RUNNER_TEMP/altamam-test-artifact"
 [[ ! -e "$out" && ! -L "$out" ]] || { echo 'Stale artifact directory forbidden'; exit 2; }

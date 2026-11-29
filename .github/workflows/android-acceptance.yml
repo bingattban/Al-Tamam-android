@@ -16,6 +16,10 @@ on:
         type: choice
         options: [auto, baseline]
         default: auto
+      cold_sdk:
+        description: Bypass emulator package cache and refresh SDK packages
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -51,14 +55,40 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           cache-disabled: ${{ inputs.cold_cache == true }}
+      - name: Identify emulator cache scope
+        id: sdk-scope
+        run: |
+          test -n "$ANDROID_HOME"
+          test -d "$ANDROID_HOME"
+          printf 'root=%s\n' "$ANDROID_HOME" >> "$GITHUB_OUTPUT"
+          printf 'image=%s\n' "${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - name: Restore immutable emulator packages
+        id: sdk-cache
+        if: ${{ inputs.cold_sdk != true && steps.sdk-scope.outputs.image != 'unknown' }}
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ steps.sdk-scope.outputs.root }}/emulator
+            ${{ steps.sdk-scope.outputs.root }}/system-images/android-35/google_apis/x86_64
+          key: altamam-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk-scope.outputs.image }}-${{ hashFiles('tests/prepare_android_sdk.sh') }}
       - name: Android build, lint and isolated instrumentation
         env:
           CI_GRADLE_PROFILE: ${{ inputs.gradle_profile || 'auto' }}
+          CI_REFRESH_ANDROID_SDK: ${{ inputs.cold_sdk == true }}
         run: |
+          set -o pipefail
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           TIMEFORMAT='CI_TIMING android-total %3R seconds'
-          time bash tests/run_android_ci.sh
+          { time bash tests/run_android_ci.sh; } 2>&1 | tee "$RUNNER_TEMP/altamam-ci-timing.log"
+      - name: Record comparable acceptance timing
+        env:
+          CI_GRADLE_PROFILE: ${{ inputs.gradle_profile || 'auto' }}
+          CI_COLD_GRADLE: ${{ inputs.cold_cache == true }}
+          CI_COLD_SDK: ${{ inputs.cold_sdk == true }}
+          CI_SDK_CACHE_HIT: ${{ steps.sdk-cache.outputs.cache-hit }}
+        run: python3 tests/ci_timing_report.py "$RUNNER_TEMP/altamam-ci-timing.log"
+
       - name: Verify exact tested APK and checksum
         run: |
           cd "$RUNNER_TEMP/altamam-test-artifact"
@@ -77,3 +107,12 @@ jobs:
           path: ${{ runner.temp }}/altamam-test-artifact/
           if-no-files-found: error
           retention-days: 14
+      - name: Save verified emulator packages from main only
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.cold_sdk != true && steps.sdk-scope.outputs.image != 'unknown' && steps.sdk-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ steps.sdk-scope.outputs.root }}/emulator
+            ${{ steps.sdk-scope.outputs.root }}/system-images/android-35/google_apis/x86_64
+          key: altamam-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk-scope.outputs.image }}-${{ hashFiles('tests/prepare_android_sdk.sh') }}
+
