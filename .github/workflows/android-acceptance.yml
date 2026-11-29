@@ -11,6 +11,11 @@ on:
         description: Disable Gradle cache for comparison
         type: boolean
         default: false
+      gradle_profile:
+        description: CI Gradle resource profile (baseline for comparison)
+        type: choice
+        options: [auto, baseline]
+        default: auto
 permissions:
   contents: read
 jobs:
@@ -47,6 +52,8 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           cache-disabled: ${{ inputs.cold_cache == true }}
       - name: Android build, lint and isolated instrumentation
+        env:
+          CI_GRADLE_PROFILE: ${{ inputs.gradle_profile || 'auto' }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
