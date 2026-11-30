@@ -30,12 +30,28 @@ def evaluate(payload, run_id, attempt, required=REQUIRED):
     return pending
 
 
+def gate_names(required, env):
+    """Only the dedicated caller may use its exact reusable-job namespace."""
+    mode = env.get("CI_FULL_BENCHMARK", "false")
+    if mode == "false":
+        return required
+    branches = {f"refs/heads/ci-full-benchmark-129-{n}" for n in (1, 2, 3)}
+    ref = env.get("GITHUB_REF", "")
+    repo = env.get("GITHUB_REPOSITORY", "")
+    if (mode != "true" or env.get("GITHUB_EVENT_NAME") != "push" or ref not in branches
+            or not repo or env.get("GITHUB_WORKFLOW_REF") !=
+            f"{repo}/.github/workflows/full-acceptance-benchmark.yml@{ref}"):
+        raise ValueError("invalid full benchmark caller")
+    return tuple("full / " + name for name in required)
+
+
 def main():
     required = REQUIRED
     if sys.argv[1:] == ["--parallel"]:
         required += ("android-build", "android-device / attendance", "android-device / repository", "android-device / foundation")
     elif sys.argv[1:]:
         raise ValueError("invalid gate mode")
+    required = gate_names(required, os.environ)
     run_id = int(os.environ["GITHUB_RUN_ID"])
     attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
     repo = os.environ["GITHUB_REPOSITORY"]

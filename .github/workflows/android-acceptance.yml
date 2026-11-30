@@ -5,6 +5,12 @@ on:
     # Standalone development branches can use workflow_dispatch.
     branches: [main]
   pull_request:
+  workflow_call:
+    inputs:
+      full_benchmark:
+        description: Dedicated full acceptance measurement only
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       cold_cache:
@@ -207,6 +213,7 @@ jobs:
       - name: Require both sibling acceptance jobs in the current attempt
         env:
           GH_TOKEN: ${{ github.token }}
+          CI_FULL_BENCHMARK: ${{ inputs.full_benchmark == true }}
         run: python3 tests/wait_ci_gates.py --parallel
       - name: Download current-attempt device evidence
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0

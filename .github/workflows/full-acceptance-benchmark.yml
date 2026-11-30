@@ -1,0 +1,13 @@
+name: Al-Tamam Full Acceptance Benchmark
+on:
+  push:
+    branches: [ci-full-benchmark-129-1, ci-full-benchmark-129-2, ci-full-benchmark-129-3]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  full:
+    name: full
+    uses: ./.github/workflows/android-acceptance.yml
+    with:
+      full_benchmark: true
