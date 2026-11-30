@@ -62,6 +62,28 @@ exit "${FAKE_DB_EXIT:-0}"
                     if not host_rc: self.assertTrue((evidence/'jwt.log').is_file())
                     if not host_rc and not jwt_rc: self.assertTrue((evidence/'postgresql.log').is_file())
 
+    def test_parallel_jwt_failure_never_publishes_acceptance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            fake = path/'fake-python'
+            fake.write_text("""#!/bin/bash
+if [[ "$*" == 'tests/run_cloud_sql_checks.py --with-gateway --preflight-only' ]]; then exit 0; fi
+if [[ $1 == -m ]]; then echo 'Ran 10 tests in 1.0s'; echo OK; exit 0; fi
+if [[ $1 == tests/check_jwt_verifier.py ]]; then exit 9; fi
+[[ "$*" == 'tests/run_cloud_sql_checks.py --with-gateway' ]] || exit 99
+echo DATABASE_EXECUTED
+printf '%s\\n' "$FAKE_OUTPUT"
+""")
+            fake.chmod(0o700)
+            fake_id=path/'id'; fake_id.write_text('#!/bin/bash\\necho 1000\\n'); fake_id.chmod(0o700)
+            env=dict(os.environ,TMPDIR=str(path),PATH=f'{path}:{os.environ["PATH"]}',FAKE_OUTPUT="\\n".join(MARKERS))
+            result=subprocess.run(['bash',str(ROOT/'tests/run_cloud_acceptance.sh'),str(fake),'--parallel'],env=env,capture_output=True,text=True,timeout=20)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('DATABASE_EXECUTED',result.stdout)
+            self.assertNotIn('PASS: Cloud acceptance (',result.stdout)
+            evidence=Path(next(line.split(': ',1)[1] for line in result.stdout.splitlines() if line.startswith('Local evidence directory: ')))
+            self.assertNotEqual((evidence/'exit-code.txt').read_text().strip(),'0')
+
     def test_unavailable_database_stops_before_expensive_host_suite(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)

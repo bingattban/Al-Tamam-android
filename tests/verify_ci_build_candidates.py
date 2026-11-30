@@ -15,6 +15,8 @@ class BuildCandidates(unittest.TestCase):
             root=Path(tmp)
             (root/"tests").mkdir()
             shutil.copyfile(ROOT/"tests/run_android_build_checks.sh",root/"tests/run_android_build_checks.sh")
+            shutil.copyfile(ROOT / "tests/check_build_integrity.py", root / "tests/check_build_integrity.py")
+            shutil.copytree(ROOT / "gradle", root / "gradle")
             (root/"gradlew").write_text("""#!/bin/bash
 printf '%s\\n' "$*" >> "$CALLS"
 if [[ -n "$FAIL_TASK" && "$*" == *"$FAIL_TASK"* ]]; then exit 7; fi

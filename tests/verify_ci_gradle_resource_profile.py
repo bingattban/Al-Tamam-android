@@ -36,6 +36,8 @@ class GradleResourceProfile(unittest.TestCase):
             root = Path(tmp)
             (root / "tests").mkdir()
             shutil.copyfile(RUNNER, root / "tests" / RUNNER.name)
+            shutil.copyfile(ROOT / "tests/check_build_integrity.py", root / "tests/check_build_integrity.py")
+            shutil.copytree(ROOT / "gradle", root / "gradle")
             (root / "gradlew").write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> "$CALLS"\n')
             env = dict(os.environ, CALLS=str(root / "calls"), ANDROID_HOME=str(root / "sdk"),
                        TMPDIR=tmp, CI="true", GITHUB_ACTIONS="true")

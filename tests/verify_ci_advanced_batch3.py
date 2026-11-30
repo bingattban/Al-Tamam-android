@@ -16,10 +16,15 @@ class Batch3(unittest.TestCase):
             root = Path(tmp)
             fake = root/"python"
             fake.write_text("""#!/bin/bash
-if [[ "$1" == -m ]]; then echo HOST_EXECUTED; exit "$HOST_RC"; fi
+if [[ "$*" == 'tests/run_cloud_sql_checks.py --with-gateway --preflight-only' ]]; then exit 0; fi
+if [[ "$1" == -m ]]; then echo HOST_EXECUTED; echo 'Ran 10 tests in 1.0s'; echo OK; exit "$HOST_RC"; fi
+if [[ "$1" == tests/check_jwt_verifier.py ]]; then echo 'Ran 10 tests in 1.0s'; echo OK; exit 0; fi
 [[ "$*" == 'tests/run_cloud_sql_checks.py --with-gateway' ]] || exit 99
 echo DATABASE_EXECUTED
 echo 'PASS: 11 schema files and 11 SQL fixture suites'
+echo 'PASS: pilot role direct login and privilege screening'
+echo 'PASS: transaction-local durability and timeout policy'
+echo 'PASS: signed JWT gateway and live role/session denial'
 if [[ "$MISSING" == 0 ]]; then
     echo 'PASS: real gateway normal/override, commit failure, rollback, contention and replay'
 fi
@@ -59,6 +64,8 @@ exit "$DB_RC"
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); (root/"tests").mkdir()
             shutil.copyfile(ROOT/"tests/run_android_build_checks.sh",root/"tests/run_android_build_checks.sh")
+            shutil.copyfile(ROOT / "tests/check_build_integrity.py", root / "tests/check_build_integrity.py")
+            shutil.copytree(ROOT / "gradle", root / "gradle")
             (root/"gradlew").write_text("""#!/bin/bash
 printf '%s\\n' "$*" >> "$CALLS"
 if [[ "$*" == *:app:ciAcceptanceDependencies* ]]; then
