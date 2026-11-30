@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "run": 46325027042,
+  "attempt": 1,
+  "source": "afb1c9175e5c2b07a6fdf3deb8366f098bdc2ea0",
+  "scope": "Nine successful independent build jobs, not full acceptance. Shared dependency and wrapper cache hits; CPU models and exact Gradle-home cache contents not controlled.",
+  "runner": {
+    "image": "20261122.23.1",
+    "os": "Linux",
+    "arch": "X64",
+    "logical_cpus": 4
+  },
+  "sdk_versions": [
+    "platforms/android-36=2",
+    "build-tools/36.0.0=36.0.0",
+    "platform-tools=37.0.3"
+  ],
+  "samples": [
+    {
+      "profile": "auto",
+      "sample": 1,
+      "job": 141541710172,
+      "build_seconds": 128.266,
+      "lint_seconds": 96.23,
+      "memory_kib": 16367500
+    },
+    {
+      "profile": "auto",
+      "sample": 2,
+      "job": 141541710092,
+      "build_seconds": 114.637,
+      "lint_seconds": 84.942,
+      "memory_kib": 16367500
+    },
+    {
+      "profile": "auto",
+      "sample": 3,
+      "job": 141541710160,
+      "build_seconds": 139.644,
+      "lint_seconds": 104.123,
+      "memory_kib": 16078392
+    },
+    {
+      "profile": "balanced",
+      "sample": 1,
+      "job": 141541710185,
+      "build_seconds": 145.407,
+      "lint_seconds": 107.535,
+      "memory_kib": 16078392
+    },
+    {
+      "profile": "balanced",
+      "sample": 2,
+      "job": 141541710099,
+      "build_seconds": 140.298,
+      "lint_seconds": 104.829,
+      "memory_kib": 16078392
+    },
+    {
+      "profile": "balanced",
+      "sample": 3,
+      "job": 141541710125,
+      "build_seconds": 162.717,
+      "lint_seconds": 122.854,
+      "memory_kib": 16366488
+    },
+    {
+      "profile": "baseline",
+      "sample": 1,
+      "job": 141541710122,
+      "build_seconds": 192.181,
+      "lint_seconds": 142.707,
+      "memory_kib": 16367500
+    },
+    {
+      "profile": "baseline",
+      "sample": 2,
+      "job": 141541709811,
+      "build_seconds": 182.212,
+      "lint_seconds": 135.517,
+      "memory_kib": 16366488
+    },
+    {
+      "profile": "baseline",
+      "sample": 3,
+      "job": 141541710171,
+      "build_seconds": 174.391,
+      "lint_seconds": 130.743,
+      "memory_kib": 16366484
+    }
+  ],
+  "decision": "retain auto; do not promote balanced; full benchmark next"
+}
