@@ -15,7 +15,7 @@ class BuildBenchmark(unittest.TestCase):
         lines=[f"CI_TIMING {name} 10.0 seconds" for name in sorted(REQUIRED)]
         lines.extend(["CI_GRADLE_EXPERIMENT configuration_cache=false offline_after_reports=false",
                       "CI_DEPENDENCY_REPORT_MODE: batch",
-                      "CI_GRADLE_RESOURCES cpu=4 available_kib=15000000 profile=tuned" if profile=="auto" else "CI_GRADLE_PROFILE: baseline",
+                      "CI_GRADLE_RESOURCES cpu=4 available_kib=15000000 profile="+("tuned" if profile=="auto" else "balanced") if profile in ("auto","balanced") else "CI_GRADLE_PROFILE: baseline",
                       "CI_SDK_VERSION platforms/android-36 Pkg.Revision=2",
                       "CI_SDK_VERSION build-tools/36.0.0 Pkg.Revision=36.0.0",
                       "CI_SDK_VERSION platform-tools Pkg.Revision=37.0.3",
@@ -23,7 +23,7 @@ class BuildBenchmark(unittest.TestCase):
         return "\n".join(lines),env
 
     def test_both_profiles_and_fail_closed(self):
-        for profile in ("auto","baseline"):
+        for profile in ("auto","baseline","balanced"):
             log,env=self.fixture(profile)
             self.assertEqual(collect(log,env)["profile"],profile)
             for bad in (log+"\nCI_RECOVERY: retry",log.replace("CI_TIMING gradle-lint","missing"),
@@ -38,7 +38,7 @@ class BuildBenchmark(unittest.TestCase):
 
     def test_benchmark_isolated_from_publication(self):
         w=(ROOT/".github/workflows/gradle-build-benchmark.yml").read_text()
-        self.assertIn("branches: [ci-build-benchmark-129]",w)
+        self.assertIn("branches: [ci-build-benchmark-balanced-129]",w)
         self.assertIn("profile: [auto, baseline]",w)
         self.assertIn("sample: [1, 2, 3]",w)
         self.assertIn("cache-read-only: true",w)
