@@ -1,0 +1,57 @@
+name: Al-Tamam Integration and Test APK
+on:
+  push:
+    branches: [main, 'test-phase*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Host Python and Kotlin suites
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+          kotlinc -version
+          bash tests/run_f_phase_checks.sh
+  postgres-acceptance:
+    uses: ./.github/workflows/cloud-acceptance.yml
+  android-test-apk:
+    needs: [android-core, postgres-acceptance]
+    if: ${{ success() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Android build, lint and isolated instrumentation
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash tests/run_android_ci.sh
+      - name: Build and review unsigned local Release
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash tests/run_android_release_review.sh
+      - name: Verify exact tested APK and checksum
+        run: |
+          cd "$RUNNER_TEMP/altamam-test-artifact"
+          sha256sum -c SHA256SUMS.txt
+          test -s Al-Tamam-V8-acceptance-debug.apk
+          test "$(cat SOURCE_COMMIT.txt)" = "$GITHUB_SHA"
+      - name: Publish test APK only after all gates succeed
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Al-Tamam-Android-test-APK
+          path: ${{ runner.temp }}/altamam-test-artifact/
+          if-no-files-found: error
+          retention-days: 14

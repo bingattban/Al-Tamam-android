@@ -1,0 +1,6 @@
+<resources>
+    <item type="id" name="compose_management" />
+    <item type="id" name="compose_home" />
+    <item type="id" name="compose_monthly" />
+    <item type="id" name="compose_settings" />
+</resources>

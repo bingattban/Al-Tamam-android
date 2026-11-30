@@ -1,0 +1,63 @@
+<?xml version='1.0' encoding='utf-8'?>
+<vector xmlns:aapt="http://schemas.android.com/aapt" xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0,0 H108 V108 H0 Z" android:name="sky">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="108" android:endY="66" android:tileMode="clamp">
+                <item android:offset="0" android:color="#9EDBFF" />
+                <item android:offset="1" android:color="#DDF2FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M0,32 Q28,24 54,37 T108,36 V55 Q72,42 43,49 T0,48 Z" android:fillColor="#3496FF" android:fillAlpha=".72" />
+    <group android:name="left" android:rotation="-13" android:translateX="-15" android:translateY="40">
+        <path android:pathData="M0,0 H49 V45 H0 Z" android:fillColor="#E8F4FF" />
+        <path android:pathData="M0,0 H49 V7 H0 Z" android:fillColor="#3496FF" />
+        <path android:pathData="M10,7 V45" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M22,7 V45" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M34,7 V45" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M46,7 V45" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M0,18 H49" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M0,29 H49" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M0,40 H49" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
+    <group android:name="right" android:rotation="14" android:translateX="76" android:translateY="40">
+        <path android:pathData="M0,0 H49 V45 H0 Z" android:fillColor="#E8F4FF" />
+        <path android:pathData="M0,0 H49 V7 H0 Z" android:fillColor="#3496FF" />
+        <path android:pathData="M10,7 V45" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M22,7 V45" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M34,7 V45" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M46,7 V45" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M0,18 H49" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M0,29 H49" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M0,40 H49" android:strokeColor="#B8DCFF" android:strokeWidth="1.0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
+    <group android:name="paper_airplane" android:translateX="17" android:translateY="14">
+        <path android:pathData="M2,17 L16,9 L10,22 L7,18 Z" android:fillColor="#FFFFFF" />
+        <path android:pathData="M7,18 L16,9 L5,16 L5,22 Z" android:fillColor="#C6E6FC" />
+        <path android:pathData="M7,18 L16,9 L8,19 Z" android:fillColor="#71B8EB" />
+        <path android:pathData="M2,24 L0,26" android:strokeColor="#FFFFFF" android:strokeWidth="0.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M1,31 Q2,33 4,34" android:strokeColor="#FFFFFF" android:strokeWidth="0.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M7,37 L9,39" android:strokeColor="#FFFFFF" android:strokeWidth="0.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
+    <path android:pathData="M49,22 Q54,21 59,18 Q57,23 49,23 Z" android:fillColor="#FFFFFF" android:fillAlpha="0.9" />
+    <path android:pathData="M52,22 Q56,21 59,18 Q55,23 49,23 Z" android:fillColor="#DDF2FF" />
+    <path android:pathData="M74,18 Q81,23 88,23 Q94,24 98,28 L98,18 Z" android:fillColor="#FFFFFF" android:fillAlpha="0.56" />
+    <path android:pathData="M92,38 Q86,39 83,44 Q87,44 92,41 Z" android:fillColor="#FFFFFF" android:fillAlpha="0.92" />
+    <path android:pathData="M92,38 Q89,41 85,43 L92,40 Z" android:fillColor="#DDF2FF" />
+    <path android:pathData="M0,72 C18,73 30,64 48,62 C68,59 86,63 108,71 V108 H0 Z" android:name="wave_ribbon">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="61" android:endX="0" android:endY="74" android:tileMode="clamp">
+                <item android:offset="0" android:color="#5AC2FF" />
+                <item android:offset="1" android:color="#389EF5" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M0,74 C18,75 30,66 48,64 C68,61 86,65 108,73 V108 H0 Z" android:name="wave_banner">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="63" android:endX="0" android:endY="108" android:tileMode="clamp">
+                <item android:offset="0" android:color="#0A3462" />
+                <item android:offset="1" android:color="#041E42" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

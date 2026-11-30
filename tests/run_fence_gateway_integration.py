@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Real DB-API integration, ONLY inside run_cloud_sql_checks's disposable cluster.
+Uses real cryptographic JWTs signed by ephemeral test keys, not hosted Supabase.
+No production DSN or credentials accepted. psycopg 3 is a test-only prerequisite.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
+import fence_gateway as gateway
+
+ISSUER = 'https://test.invalid/auth/v1'
+
+
+def check(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def private_socket(value):
+    path = Path(value)
+    check(path.is_absolute() and path == path.resolve() and
+          path.parent.parent == Path('/tmp') and path.name == 'socket' and
+          re.fullmatch(r'altamam-pg-[a-z0-9_]+', path.parent.name) is not None,
+          'Not a disposable cluster socket')
+    for directory in (path.parent, path):
+        stat = directory.stat()
+        check(directory.is_dir() and stat.st_uid == os.geteuid() and
+              stat.st_mode & 0o077 == 0, 'Unsafe socket directory')
+    check((path.parent / 'data' / 'PG_VERSION').is_file(), 'Missing private cluster')
+    return path
+
+
+class DeferredCommitFailure:
+    """Trigger a genuine commit-time unique violation in the same transaction."""
+    def __init__(self, connection):
+        self.connection = connection
+        self.commit_sqlstate = None
+
+    def __getattr__(self, name):
+        return getattr(self.connection, name)
+
+    def commit(self):
+        with self.connection.cursor() as cur:
+            cur.execute('create temp table gateway_commit_probe (id int unique deferrable initially deferred) on commit drop')
+            cur.execute('insert into gateway_commit_probe values (1), (1)')
+        try:
+            self.connection.commit()
+        except Exception as exc:
+            self.commit_sqlstate = getattr(exc, "sqlstate", None)
+            raise
+        raise AssertionError('Deferred constraint unexpectedly succeeded')
+
+
+
+class TransactionPolicyProbe:
+    """Start with unsafe session defaults; verify effective settings at COMMIT."""
+    SETTINGS_SQL = ("select current_setting('synchronous_commit'), "
+                    "(select setting::int from pg_settings where name='lock_timeout'), "
+                    "(select setting::int from pg_settings where name='statement_timeout'), "
+                    "(select setting::int from pg_settings where name='idle_in_transaction_session_timeout')")
+
+    def __init__(self, connection):
+        self.connection = connection
+        self.checked = False
+        with connection.cursor() as cursor:
+            for setting in ('synchronous_commit = off', 'lock_timeout = 0',
+                            'statement_timeout = 0', 'idle_in_transaction_session_timeout = 0'):
+                cursor.execute('SET SESSION ' + setting)
+        connection.commit()
+
+    def __getattr__(self, name):
+        return getattr(self.connection, name)
+
+    def commit(self):
+        with self.connection.cursor() as cursor:
+            cursor.execute(self.SETTINGS_SQL)
+            check(cursor.fetchone() == ('on', 5000, 15000, 15000),
+                  'Gateway did not enforce transaction-local settings')
+        self.connection.commit()
+        with self.connection.cursor() as cursor:
+            cursor.execute(self.SETTINGS_SQL)
+            check(cursor.fetchone() == ('off', 0, 0, 0),
+                  'Gateway leaked transaction settings to the session')
+        self.connection.rollback()
+        self.checked = True
+
+def integration(connect):
+    org, shift, actor, admin, supervisor, sid, admin_sid, supervisor_sid, employee, other, present, absent = [str(uuid4()) for _ in range(12)]
+
+    def query(sql, args=()):
+        with connect() as conn:
+            return conn.execute(sql, args).fetchone()
+
+    with connect() as conn:
+        day, month, epoch = conn.execute("select (clock_timestamp() at time zone 'Asia/Aden')::date, date_trunc('month',clock_timestamp() at time zone 'Asia/Aden')::date, floor(extract(epoch from clock_timestamp()))::bigint").fetchone()
+        with conn.cursor() as cur:
+            for user, session in ((actor,sid),(admin,admin_sid),(supervisor,supervisor_sid)):
+                cur.execute('insert into auth.users(id) values (%s)', (user,))
+                cur.execute('insert into auth.sessions(id,user_id) values (%s,%s)', (session,user))
+            cur.execute('insert into public.at_organizations(id,name) values (%s,%s)', (org,'gateway synthetic'))
+            cur.execute('insert into public.at_shifts(organization_id,id,name) values (%s,%s,%s)', (org,shift,'shift'))
+            for emp, code in ((employee,'001'),(other,'002')):
+                cur.execute('insert into public.at_employees(organization_id,id,employee_code,full_name,rank,shift_id,joined_date) values (%s,%s,%s,%s,%s,%s,%s::date-30)', (org,emp,code,'test employee','test',shift,day))
+                cur.execute('insert into public.at_employee_history values (%s,%s,%s::date-30,1,%s,%s,%s,%s)', (org,emp,day,code,'test employee','test',shift))
+            for user, role, linked in ((actor,'super_admin',None),(admin,'admin',None),(supervisor,'supervisor',employee)):
+                cur.execute('insert into public.at_memberships(organization_id,user_id,role,linked_employee_id,active) values (%s,%s,%s,%s,true)', (org,user,role,linked))
+            cur.execute('insert into public.at_supervisor_scope values (%s,%s,%s)', (org,supervisor,other))
+            for status, code, symbol, color in ((present,'present','P','#0000FF'),(absent,'absent','A','#FF0000')):
+                cur.execute('insert into public.at_statuses(organization_id,id,code_key,name,symbol,color_hex) values (%s,%s,%s,%s,%s,%s)', (org,status,code,code,symbol,color))
+                cur.execute('insert into public.at_status_history values (%s,%s,%s::date-30,1,%s,%s,%s)', (org,status,day,code,symbol,color))
+            cur.execute("insert into public.at_months values (%s,%s,'OPEN')", (org,month))
+
+    def claims(user, session):
+        return dict(iss=ISSUER,sub=user,session_id=session,aud='authenticated',role='authenticated',is_anonymous=False,iat=epoch-10,exp=epoch+600)
+
+    root_claims, admin_claims, sup_claims = claims(actor,sid), claims(admin,admin_sid), claims(supervisor,supervisor_sid)
+
+    def request(c, emp, status, revision, ticket=None, base=None):
+        digest = gateway.digest('attendance-status-v1', status)
+        r = dict(protocol='attendance-override-fence-v1' if ticket else 'attendance-fence-v1', action='fence', request_id=str(uuid4()), session_id=c['session_id'], organization_id=org, actor_user_id=c['sub'], employee_id=emp, official_date=day.isoformat(), expected_revision=str(revision), content_digest=digest)
+        r['operation_id'] = gateway.digest('attendance-sync-v1',org,emp,r['official_date'],str(revision),digest)
+        if ticket:
+            r.update(ticket_id=ticket,original_session_id=c['session_id'],status_id=status,base_revision=str(base))
+        return r
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from jwt_verifier import TrustedJwtVerifier
+    signing_key = ec.generate_private_key(ec.SECP256R1())
+    jwk = dict(json.loads(jwt.algorithms.ECAlgorithm.to_jwk(signing_key.public_key())), kid='integration', alg='ES256')
+    verifier = TrustedJwtVerifier(ISSUER, {'keys': [jwk]})
+
+    def settle(r, c, factory=connect, *, key=signing_key):
+        token = jwt.encode(c, key, algorithm='ES256', headers={'kid': 'integration'})
+        return json.loads(gateway.settle(json.dumps(r).encode(), token, issuer=ISSUER, verify_jwt=verifier, connect=factory))
+
+    def rejected(r, c, factory=connect):
+        try:
+            settle(r,c,factory)
+        except gateway.GatewayRejected:
+            return
+        raise RuntimeError('Unexpected final evidence')
+
+    def fence_count(r):
+        return query('select count(*) from at_private.attendance_operation_fences where organization_id=%s and actor_user_id=%s and operation_id=%s', (org,r['actor_user_id'],r['operation_id']))[0]
+
+    def ticket(c, emp):
+        return query('select at_private.begin_attendance_edit(%s::uuid,%s::jsonb,%s::text,%s::uuid,%s::date)',(org,json.dumps(c),ISSUER,emp,day))[0]['ticket_id']
+
+    def submit(c, t, status, expected=None):
+        args=(org,json.dumps(c),ISSUER,t,status)
+        sql='select at_private.submit_attendance_edit(%s::uuid,%s::jsonb,%s::text,%s::uuid,%s::uuid'
+        if expected is not None:
+            sql+=',%s::bigint'; args+=(expected,)
+        return query(sql+')', args)[0]
+
+    # Ordinary cancellation: actual rollback on deferred COMMIT error, then durable fence.
+    normal = request(root_claims,employee,absent,0)
+    failing_connection=DeferredCommitFailure(connect())
+    rejected(normal,root_claims,lambda:failing_connection)
+    check(failing_connection.commit_sqlstate=="23505", "Did not reach deferred unique violation at COMMIT")
+    check(fence_count(normal)==0,'Fence leaked through failed COMMIT')
+    delayed=ticket(root_claims,employee)
+    probe = TransactionPolicyProbe(connect())
+    check(settle(normal,root_claims,lambda:probe)['result']=='fenced' and fence_count(normal)==1 and probe.checked,
+          'Missing durable normal fence or unverified transaction policy')
+    check(settle(normal,root_claims)['result']=='fenced' and fence_count(normal)==1,'Normal replay duplicated fence')
+    try:
+        submit(root_claims,delayed,absent)
+    except Exception as exc:
+        check(getattr(exc,'sqlstate',None)=='23514' and 'attendance operation fenced' in str(exc),'Unexpected delayed write error')
+    else:
+        raise RuntimeError('Delayed normal write accepted')
+    # A different operation really commits; settle returns the original receipt.
+    check(submit(root_claims,ticket(root_claims,employee),present)['result']=='committed','Normal write failed')
+    committed=request(root_claims,employee,present,0)
+    proof=settle(committed,root_claims)
+    check(proof['result']=='committed' and proof['revision']=='1' and fence_count(committed)==0,'Normal commit proof mismatch')
+    # Two roles create real conflict tickets, admin commits one, root fences another.
+    admin_ticket=ticket(admin_claims,other); root_ticket=ticket(root_claims,other)
+    check(submit(sup_claims,ticket(sup_claims,other),present)['result']=='committed','Supervisor write failed')
+    check(submit(admin_claims,admin_ticket,absent,1)['result']=='conflict','Admin review missing')
+    check(submit(admin_claims,admin_ticket,absent,1)['result']=='committed','Admin override failed')
+    committed_override=request(admin_claims,other,absent,1,admin_ticket,0)
+    proof=settle(committed_override,admin_claims)
+    check(proof['result']=='committed' and proof['revision']=='2' and fence_count(committed_override)==0,'Override commit proof mismatch')
+    check(submit(root_claims,root_ticket,present,2)['result']=='conflict','Root review missing')
+    cancel=request(root_claims,other,present,2,root_ticket,0)
+    rejected(dict(cancel,base_revision='1'),root_claims)
+    check(fence_count(cancel)==0,'Wrong base revision leaked fence')
+    # A separate live connection holds an incompatible lock; no final evidence allowed.
+    with connect() as blocker:
+        blocker.execute('lock table public.at_attendance in share row exclusive mode')
+        rejected(cancel,root_claims)
+        check(fence_count(cancel)==0,'Contended operation leaked fence')
+    check(settle(cancel,root_claims)['result']=='fenced' and fence_count(cancel)==1,'Missing durable override fence')
+    check(settle(cancel,root_claims)['result']=='fenced' and fence_count(cancel)==1,'Override replay duplicated fence')
+    try:
+        submit(root_claims,root_ticket,present,2)
+    except Exception as exc:
+        check(getattr(exc,'sqlstate',None)=='23514' and 'attendance operation fenced' in str(exc),'Unexpected delayed override error')
+    else:
+        raise RuntimeError('Delayed override accepted')
+    check(query('select count(*) from public.at_audit_logs where organization_id=%s',(org,))[0]==3,'Fence changed audit history')
+    check(query('select revision from public.at_attendance where organization_id=%s and employee_id=%s and official_date=%s',(org,other,day))[0]==2,'Fence changed attendance')
+    # Valid signature is necessary but never sufficient: the database must
+    # reject stale membership/session and out-of-scope requests despite metadata.
+    blocked = request(sup_claims, employee, absent, 1)
+    rejected(blocked, dict(sup_claims, user_metadata={'role':'super_admin'}, app_metadata={'role':'super_admin'}))
+    check(fence_count(blocked)==0, 'Out-of-scope JWT leaked fence')
+    disabled = request(admin_claims, employee, absent, 1)
+    query('update public.at_memberships set active=false where organization_id=%s and user_id=%s returning user_id', (org,admin))
+    rejected(disabled, admin_claims)
+    check(fence_count(disabled)==0, 'Disabled membership leaked fence')
+    revoked = request(root_claims, employee, absent, 1)
+    query('delete from auth.sessions where id=%s returning id', (sid,))
+    rejected(revoked, root_claims)
+    check(fence_count(revoked)==0, 'Revoked live session leaked fence')
+    calls = []
+    try:
+        settle(normal, root_claims, lambda:calls.append(True), key=ec.generate_private_key(ec.SECP256R1()))
+    except gateway.GatewayRejected:
+        check(not calls, 'Invalid signature opened database connection')
+    else:
+        raise RuntimeError('Invalid signature accepted')
+    print('PASS: transaction-local durability and timeout policy',flush=True)
+    print('PASS: signed JWT gateway and live role/session denial',flush=True)
+    print('PASS: real gateway normal/override, commit failure, rollback, contention and replay',flush=True)
+
+
+def pilot_role_screen(connect, connect_candidate):
+    from cloud_pilot_plan import screen_pilot_role, PilotConfigRejected
+
+    def reject(conn):
+        with conn.cursor() as cursor:
+            try:
+                screen_pilot_role(cursor)
+            except PilotConfigRejected:
+                return
+            raise RuntimeError('Unsafe pilot login accepted')
+
+    with connect() as conn:
+        conn.execute('create role altamam_fence_gateway login noinherit')
+    try:
+        with connect_candidate() as conn, conn.cursor() as cursor:
+            screen_pilot_role(cursor)
+        with connect() as conn:
+            reject(conn)  # privileged owner cannot substitute for the pilot login
+            conn.execute('set local role altamam_fence_gateway')
+            reject(conn)  # SET ROLE is not a direct pilot login
+        for grant, revoke in (
+            ('alter role altamam_fence_gateway bypassrls', 'alter role altamam_fence_gateway nobypassrls'),
+            ('alter role altamam_fence_gateway createrole', 'alter role altamam_fence_gateway nocreaterole'),
+            ('grant authenticated to altamam_fence_gateway', 'revoke authenticated from altamam_fence_gateway'),
+            ('grant create on schema public to altamam_fence_gateway', 'revoke create on schema public from altamam_fence_gateway'),
+            ('create schema pilot_owned authorization altamam_fence_gateway', 'drop schema pilot_owned'),
+        ):
+            with connect() as conn:
+                conn.execute(grant)
+            try:
+                with connect_candidate() as conn:
+                    reject(conn)
+            finally:
+                with connect() as conn:
+                    conn.execute(revoke)
+    finally:
+        with connect() as conn:
+            conn.execute('drop role altamam_fence_gateway')
+    print('PASS: pilot role direct login and privilege screening', flush=True)
+
+
+def main():
+    check(len(sys.argv)==2 and os.geteuid()!=0,'Use isolated unprivileged runner')
+    socket=private_socket(sys.argv[1])
+    check(not any(k.upper().startswith('PG') for k in os.environ),'Unexpected PostgreSQL environment')
+    import psycopg
+    def connect(user='altamam_test'):
+        return psycopg.connect(host=str(socket),port=55439,dbname='postgres',user=user,connect_timeout=5,options='-c statement_timeout=15000 -c lock_timeout=5000',autocommit=False)
+    pilot_role_screen(connect, lambda: connect('altamam_fence_gateway'))
+    integration(connect)
+
+
+if __name__=='__main__':
+    main()

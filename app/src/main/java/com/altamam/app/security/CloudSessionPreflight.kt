@@ -1,0 +1,191 @@
+package com.altamam.app.security
+
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.util.UUID
+
+/** Strict, bounded parsing for the disconnected auth adapter. No authorization or persistence. */
+internal object CloudSessionPreflight {
+    class Candidate internal constructor(
+        val userId: UUID, val email: String, val accessToken: String, val refreshToken: String,
+        val expiresAtElapsedMs: Long, private val startedMs: Long
+    ) {
+        fun usableAt(elapsedMs: Long): Boolean = elapsedMs >= startedMs && elapsedMs < expiresAtElapsedMs
+        override fun toString() = "CloudSessionCandidate(redacted)"
+    }
+
+    private val jwt = Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
+    private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+    /** Use monotonic request-start time, not wall time or unverified JWT claims. */
+    fun parseSession(json: ByteArray, expectedEmail: String, startedMs: Long, receivedMs: Long,
+                     expectedId: UUID? = null): Candidate? = try {
+        require(startedMs >= 0 && receivedMs >= startedMs)
+        val root = StrictCloudJson.parse(json)
+        val access = root["access_token"] as? String ?: error("Invalid response")
+        val refresh = root["refresh_token"] as? String ?: error("Invalid response")
+        val seconds = (root["expires_in"] as? StrictCloudJson.Number)?.raw?.toLongOrNull() ?: error("Invalid response")
+        require(access.length in 5..16384 && jwt.matches(access))
+        require(refresh.length in 1..16384 && refresh.all { it.code in 33..126 })
+        require((root["token_type"] as? String)?.equals("bearer", ignoreCase = true) == true)
+        require(seconds in 1..86400 && startedMs <= Long.MAX_VALUE - seconds * 1000)
+        val expires = startedMs + seconds * 1000
+        require(receivedMs < expires)
+        val user = root["user"] as? Map<*, *> ?: error("Invalid response")
+        val id = identity(user, expectedEmail)
+        require(expectedId == null || id == expectedId)
+        Candidate(id, expectedEmail, access, refresh, expires, startedMs)
+    } catch (_: Exception) { null }
+
+    /** Match the authenticated /user response, never metadata roles or claims in the token. */
+    fun matchesCurrentUser(json: ByteArray, candidate: Candidate): Boolean = try {
+        identity(StrictCloudJson.parse(json), candidate.email) == candidate.userId
+    } catch (_: Exception) { false }
+
+    private fun identity(user: Map<*, *>, email: String): UUID {
+        val id = user["id"] as? String ?: error("Invalid response")
+        require(uuid.matches(id) && user["email"] == email)
+        // Auth's top-level account attributes only, never user_metadata or app role claims.
+        // This pilot accepts permanent accounts in the authenticated audience only.
+        require(user["is_anonymous"] == false && user["role"] == "authenticated" && user["aud"] == "authenticated")
+        require(email == CloudProvisioningPolicy.candidateEmail(email.substringBefore('@')))
+        return UUID.fromString(id).also { require(it != UUID(0, 0)) }
+    }
+}
+
+/** Memory-only single-flight refresh guard. Clearing invalidates pending replies.
+ * A failed/ambiguous rotation discards the candidate; no automatic token replay.
+ * The caller must still authenticate with /user and enforce server-side permissions.
+ */
+internal class CloudRefreshGuard {
+    class Ticket internal constructor(internal val previous: CloudSessionPreflight.Candidate) {
+        override fun toString() = "CloudRefreshTicket(redacted)"
+    }
+    private var current: CloudSessionPreflight.Candidate? = null
+    private var pending: Ticket? = null
+    @Synchronized fun replace(candidate: CloudSessionPreflight.Candidate?) {
+        pending = null
+        current = candidate
+    }
+    @Synchronized fun begin(): Ticket? {
+        if (pending != null) return null
+        return current?.let { Ticket(it).also { ticket -> pending = ticket } }
+    }
+    @Synchronized fun complete(ticket: Ticket, candidate: CloudSessionPreflight.Candidate?, elapsedMs: Long): Boolean {
+        if (pending !== ticket) return false
+        pending = null
+        current = candidate?.takeIf {
+            it.userId == ticket.previous.userId && it.email == ticket.previous.email && it.usableAt(elapsedMs)
+        }
+        return current != null
+    }
+    @Synchronized fun snapshot(elapsedMs: Long): CloudSessionPreflight.Candidate? =
+        if (pending != null) null else current?.takeIf { it.usableAt(elapsedMs) }
+}
+
+/** JSON grammar subset for auth objects, including unknown nested metadata. Reject duplicate keys,
+ * malformed UTF-8, trailing input and excessive nesting; no coercion of numbers or strings.
+ */
+private class StrictCloudJson(private val text: String) {
+    class Number(val raw: String)
+    private var i = 0
+    private fun bad(): Nothing = throw IllegalArgumentException("Invalid auth JSON")
+    private fun ws() { while (i < text.length && text[i] in " \t\r\n") i++ }
+    private fun take(c: Char): Boolean { ws(); return if (i < text.length && text[i] == c) { i++; true } else false }
+    private fun need(c: Char) { if (!take(c)) bad() }
+    private fun string(): String {
+        need('"')
+        val out = StringBuilder()
+        while (i < text.length) {
+            val c = text[i++]
+            when {
+                c == '"' -> return out.toString().also { value ->
+                    var j = 0
+                    while (j < value.length) {
+                        val ch = value[j++]
+                        if (Character.isHighSurrogate(ch)) {
+                            if (j == value.length || !Character.isLowSurrogate(value[j++])) bad()
+                        } else if (Character.isLowSurrogate(ch)) bad()
+                    }
+                }
+                c == '\\' -> {
+                    if (i >= text.length) bad()
+                    out.append(when (val e = text[i++]) {
+                        '"', '\\', '/' -> e
+                        'b' -> '\b'; 'f' -> '\u000c'; 'n' -> '\n'; 'r' -> '\r'; 't' -> '\t'
+                        'u' -> {
+                            if (i + 4 > text.length) bad()
+                            val hex = text.substring(i, i + 4)
+                            if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) bad()
+                            i += 4; hex.toInt(16).toChar()
+                        }
+                        else -> bad()
+                    })
+                }
+                c.code < 32 -> bad()
+                else -> out.append(c)
+            }
+        }
+        bad()
+    }
+    private fun value(depth: Int): Any? {
+        if (depth > 32) bad()
+        ws()
+        return when (text.getOrNull(i)) {
+            '{' -> obj(depth)
+            '[' -> {
+                need('[')
+                val list = mutableListOf<Any?>()
+                if (!take(']')) { do { list.add(value(depth + 1)) } while (take(',')); need(']') }
+                list
+            }
+            '"' -> string()
+            't' -> literal("true", true)
+            'f' -> literal("false", false)
+            'n' -> literal("null", null)
+            '-', in '0'..'9' -> number()
+            else -> bad()
+        }
+    }
+    private fun literal(word: String, result: Any?): Any? {
+        if (!text.startsWith(word, i)) bad()
+        i += word.length; return result
+    }
+    private fun number(): Number {
+        val start = i
+        if (text.getOrNull(i) == '-') i++
+        if (text.getOrNull(i) == '0') i++ else digits()
+        if (text.getOrNull(i) == '.') { i++; digits() }
+        if (text.getOrNull(i) in listOf('e', 'E')) {
+            i++; if (text.getOrNull(i) in listOf('+', '-')) i++; digits()
+        }
+        return Number(text.substring(start, i))
+    }
+    private fun digits() {
+        val start = i
+        while (i < text.length && text[i] in '0'..'9') i++
+        if (i == start) bad()
+    }
+    private fun obj(depth: Int): Map<String, Any?> {
+        need('{'); val map = mutableMapOf<String, Any?>()
+        if (!take('}')) {
+            do {
+                val key = string(); if (map.containsKey(key)) bad()
+                need(':'); map[key] = value(depth + 1)
+            } while (take(','))
+            need('}')
+        }
+        return map
+    }
+    companion object {
+        fun parse(bytes: ByteArray): Map<String, Any?> {
+            require(bytes.size in 1..256 * 1024)
+            val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
+            val parser = StrictCloudJson(text)
+            val result = parser.obj(0); parser.ws()
+            if (parser.i != text.length) parser.bad()
+            return result
+        }
+    }
+}

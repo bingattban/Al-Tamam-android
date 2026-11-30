@@ -1,0 +1,170 @@
+
+import java.util.Properties
+import java.io.FileInputStream
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.compose.compiler)
+}
+
+val keystorePropsFile = rootProject.file("release.properties")
+val keystoreProps = Properties()
+
+if (keystorePropsFile.exists()) {
+    FileInputStream(keystorePropsFile).use { keystoreProps.load(it) }
+}
+
+val hasValidSigningProps = keystorePropsFile.exists() &&
+    listOf("storeFile", "storePassword", "keyAlias", "keyPassword").all { key ->
+        !keystoreProps.getProperty(key).isNullOrBlank()
+    }
+
+
+val sqlcipherProbe = providers.gradleProperty("sqlcipherProbe").orNull == "true"
+// Only opt-in acceptance builds use a different Android sandbox/UID.
+val acceptanceSandbox = sqlcipherProbe || providers.gradleProperty("acceptanceSandbox").orNull == "true"
+
+android {
+    if (sqlcipherProbe) {
+        sourceSets.getByName("androidTest").kotlin.directories += "src/sqlcipherProbe/java"
+    }
+    namespace = "com.altamam.app"
+    compileSdk = 36 
+    
+    // Release builds must not bypass fatal Lint findings.
+    lint {
+        checkReleaseBuilds = true
+        abortOnError = true
+    }
+        
+    signingConfigs {
+        if (hasValidSigningProps) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProps["storeFile"] as String)
+                storePassword = keystoreProps["storePassword"] as String
+                keyAlias = keystoreProps["keyAlias"] as String
+                keyPassword = keystoreProps["keyPassword"] as String
+            }
+        }
+    }
+
+    defaultConfig {
+        applicationId = "com.altamam.app"
+        testInstrumentationRunner = if (sqlcipherProbe) "com.altamam.app.SqlcipherProbeInstrumentation"
+            else "com.altamam.app.FoundationInstrumentation"
+        minSdk = 29 
+        targetSdk = 36  
+        versionCode = 1
+        versionName = "1.0"
+        
+        vectorDrawables { 
+            useSupportLibrary = true
+        }
+    }
+    
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17 
+        targetCompatibility = JavaVersion.VERSION_17 
+    }
+
+    buildTypes {
+        debug {
+            if (acceptanceSandbox) applicationIdSuffix = ".acceptance"
+        }
+        release {
+            if (hasValidSigningProps) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    buildFeatures {
+        viewBinding = true
+        compose = true
+        
+    }
+    packaging {
+        jniLibs {
+            // Code On The Go may ship an llvm-strip that cannot execute on the phone.
+            // Keep this prebuilt Compose dependency intact, rather than attempting to strip it.
+            keepDebugSymbols.add("**/libandroidx.graphics.path.so")
+        }
+        resources {
+            resources.excludes.add("/META-INF/{AL2.0,LGPL2.1}")
+            resources.excludes.add("META-INF/kotlinx_coroutines_core.version")
+
+            // The part below is only needed for compose builds.
+            // This packaging block is required to solve interdependency conflicts.
+            // They arise only when using local maven repo, so I suppose online repos have some way of solving such issues.
+
+            // Caused by: com.android.builder.merge.DuplicateRelativeFileException: 4 files found with path 'commonMain/default/linkdata/module' from inputs:
+            // - AndroidIDE\libs_source\gradle\localMvnRepository\androidx\collection\collection\1.4.2\collection-1.4.2.jar
+            // - AndroidIDE\libs_source\gradle\localMvnRepository\androidx\lifecycle\lifecycle-common\2.8.7\lifecycle-common-2.8.7.jar
+            // - AndroidIDE\libs_source\gradle\localMvnRepository\androidx\annotation\annotation\1.8.1\annotation-1.8.1.jar
+            // - AndroidIDE\libs_source\gradle\localMvnRepository\org\jetbrains\kotlinx\kotlinx-coroutines-core\1.7.3\kotlinx-coroutines-core-1.7.3.jar
+            // And some others.
+            resources.pickFirsts.add("nonJvmMain/default/linkdata/package_androidx/0_androidx.knm")
+            resources.pickFirsts.add("nonJvmMain/default/linkdata/root_package/0_.knm")
+            resources.pickFirsts.add("nonJvmMain/default/linkdata/module")
+
+            resources.pickFirsts.add("nativeMain/default/linkdata/root_package/0_.knm")
+            resources.pickFirsts.add("nativeMain/default/linkdata/module")
+
+            resources.pickFirsts.add("commonMain/default/linkdata/root_package/0_.knm")
+            resources.pickFirsts.add("commonMain/default/linkdata/module")
+            resources.pickFirsts.add("commonMain/default/linkdata/package_androidx/0_androidx.knm")
+
+            resources.pickFirsts.add("META-INF/kotlin-project-structure-metadata.json")
+
+            resources.merges.add("commonMain/default/manifest")
+            resources.merges.add("nonJvmMain/default/manifest")
+            resources.merges.add("nativeMain/default/manifest")
+        }
+    }
+    
+    configurations.all {
+        resolutionStrategy {
+            // Keep the Kotlin runtime aligned with the compiler.
+            force("org.jetbrains.kotlin:kotlin-stdlib:2.3.21")
+            force("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.3.21")
+            force("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.3.21")
+    
+        }
+    }
+}
+
+tasks.withType<JavaCompile> {
+    options.compilerArgs.add("-Xlint:deprecation")
+}
+
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.fromTarget("17"))
+    }
+}
+ 
+
+dependencies {
+    // Only the disposable instrumentation APK receives these dependencies.
+    if (sqlcipherProbe) {
+        androidTestImplementation("net.zetetic:sqlcipher-android:4.17.0@aar")
+        androidTestImplementation("androidx.sqlite:sqlite:2.6.2")
+    }
+
+
+    implementation(libs.androidx.startup.runtime)
+    implementation(libs.androidx.interpolator)
+    implementation(libs.android.material)
+    implementation(libs.androidx.appcompat)
+    // The phone toolchain previously built with Core KTX 1.8.0.
+    // Request it directly instead of relying on a missing transitive 1.2.0 artifact.
+    // Normal conflict resolution can select a newer version if required by Compose.
+    implementation("androidx.core:core-ktx:1.8.0")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
+    implementation("androidx.compose.ui:ui:1.7.8")
+    implementation("androidx.compose.foundation:foundation:1.7.8")
+    implementation("androidx.compose.material3:material3:1.3.1")
+}

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Build-only acceptance evidence. Does not install, sign or run instrumentation.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+usage() { printf '%s\n' 'Usage: bash tests/run_android_build_checks.sh debug|probe|normal|release [--offline]' >&2; exit 2; }
+[[ $# -ge 1 && $# -le 2 ]] || usage
+case "$1" in
+    debug) probe=false ;;
+    probe) probe=true ;;
+    normal|release) probe=false ;;
+    *) usage ;;
+esac
+args=(--console=plain)
+if [[ $# -eq 2 ]]; then
+    [[ "$2" == --offline ]] || usage
+    args+=(--offline)
+fi
+# Never execute in a workspace containing release signing configuration.
+if [[ -e release.properties || -L release.properties ]]; then
+    printf '%s\n' 'Use a disposable unsigned source workspace, without release.properties.' >&2
+    exit 2
+fi
+# Android Studio/phone IDE may populate local.properties or supply SDK via environment.
+if [[ -z "${ANDROID_HOME:-}" && -z "${ANDROID_SDK_ROOT:-}" && ! -f local.properties ]]; then
+    printf '%s\n' 'BLOCKED: Android SDK location not configured. Use the IDE or configure the SDK first.' >&2
+    exit 2
+fi
+# Verify the official bootstrap JAR and full distribution settings before Java runs.
+python3 tests/check_build_integrity.py wrapper
+# Logs remain outside the project; no environment dump or signing report.
+log_dir=$(mktemp -d "${TMPDIR:-/tmp}/altamam-build.XXXXXXXX")
+printf 'Build evidence directory: %s\n' "$log_dir"
+run() {
+    local label=$1; shift
+    printf '\n== %s ==\n' "$label"
+    if bash ./gradlew "${args[@]}" "$@" 2>&1 | tee "$log_dir/$label.log"; then
+        # Gradle's dependency report may exit successfully despite unresolved entries.
+        if [[ "$label" == *-dependencies ]] && grep -Eq '(^|[[:space:]])FAILED([[:space:]]|$)' "$log_dir/$label.log"; then
+            printf 'FAIL: %s contains unresolved dependencies; no build acceptance granted.\n' "$label" >&2
+            return 1
+        fi
+        printf 'PASS: %s\n' "$label"
+    else
+        printf 'FAIL: %s; no build acceptance granted.\n' "$label" >&2
+        return 1
+    fi
+}
+run toolchain --version
+# Normal and release are build-only checks. Never run instrumentation against
+# the real application ID. Release remains unsigned in this disposable workspace.
+if [[ "$1" == normal || "$1" == release ]]; then
+    variant=Debug
+    configuration=debugRuntimeClasspath
+    compile_configuration=debugCompileClasspath
+    if [[ "$1" == release ]]; then
+        variant=Release
+        configuration=releaseRuntimeClasspath
+        compile_configuration=releaseCompileClasspath
+    fi
+    run compile-dependencies -PacceptanceSandbox=false -PsqlcipherProbe=false :app:dependencies --configuration "$compile_configuration"
+    run runtime-dependencies -PacceptanceSandbox=false -PsqlcipherProbe=false :app:dependencies --configuration "$configuration"
+    run kotlin-compile -PacceptanceSandbox=false -PsqlcipherProbe=false ":app:compile${variant}Kotlin"
+    run lint -PacceptanceSandbox=false -PsqlcipherProbe=false ":app:lint$variant"
+    run assemble -PacceptanceSandbox=false -PsqlcipherProbe=false ":app:assemble$variant"
+    printf 'Build commands passed for %s variant of com.altamam.app; signing, APK identity and device tests remain separate.\n' "$1"
+    exit 0
+fi
+run compile-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugCompileClasspath
+run runtime-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugRuntimeClasspath
+run test-compile-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugAndroidTestCompileClasspath
+run test-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugAndroidTestRuntimeClasspath
+run kotlin-compile -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:compileDebugKotlin
+run lint -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:lintDebug
+run assemble -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:assembleDebug :app:assembleDebugAndroidTest
+printf '%s\n' 'Build commands passed for isolated com.altamam.app.acceptance; inspect dependency reports, APK and actual device tests separately.'

@@ -1,0 +1,173 @@
+package com.altamam.app.security
+
+import android.content.Context
+import java.io.File
+import java.time.LocalDate
+import java.util.UUID
+import com.altamam.app.security.AttendanceSyncQueue as Q
+import com.altamam.app.security.AttendanceSyncPreflight as P
+import com.altamam.app.security.AttendanceOverridePreflight as O
+
+/** Experimental owner of both mutation stores. A trusted future session adapter must own exactly
+ * one coordinator and invalidate it on logout/revocation. Evidence is not authentication.
+ * No transport, automatic retry, or cancellation of already returned sendable requests. */
+internal class AttendanceMutationSession private constructor(
+    private val queues: SyncQueueKeyStore,
+    private val overrides: OverrideJournalKeyStore
+) : AutoCloseable {
+    constructor(context: Context) : this(SyncQueueKeyStore(context), OverrideJournalKeyStore(context))
+
+    private var active: Session? = null
+
+    /** Independent explicit creation flags allow recovery after partial provisioning.
+     * Never delete either file/key or silently recreate missing data on an unsuccessful open. */
+    @Synchronized
+    fun open(account: Q.AccountScope, sessionId: UUID, evidence: P.Evidence,
+             createQueue: Boolean, createJournal: Boolean, nowMs: Long): Session {
+        close()
+        require(sessionId != UUID(0, 0) && evidence == P.Evidence.CONFIRMED && nowMs >= 0)
+        try {
+            val queue = queues.openAccount(account, createQueue, nowMs)
+            val journal = overrides.openSession(account, sessionId, evidence, createJournal)
+            // Legacy collisions must not resume automatically even after the override is reconciled.
+            journal.pendingRequests().forEach { queue.quarantineOverlap(it.key) }
+            return Session(this, queue, journal, sessionId).also { active = it }
+        } catch (failure: Throwable) {
+            try { close() } catch (cleanup: Throwable) { if (cleanup !== failure) failure.addSuppressed(cleanup) }
+            throw failure
+        }
+    }
+
+    /** Always attempt both closures, even when one fails. Invalidate before releasing resources. */
+    @Synchronized
+    override fun close() {
+        active = null
+        var first: Throwable? = null
+        try { queues.closeAccount() } catch (failure: Throwable) { first = failure }
+        try { overrides.closeSession() } catch (failure: Throwable) {
+            if (first == null) first = failure else if (first !== failure) first.addSuppressed(failure)
+        }
+        first?.let { throw it }
+    }
+
+    /** Ownership is scoped to this account and natural attendance key. A collision from an older
+     * version is exposed for review, never automatically discarded or retried. */
+    enum class WriteBlocker { QUEUE_ENTRY, PENDING_OVERRIDE }
+
+    /** Neither raw handle escapes. Calls and session replacement share the same monitor.
+     * Returned claims/lookups remain inert data; an adapter must bind actual I/O to this session. */
+    class Session internal constructor(private val owner: AttendanceMutationSession,
+        private val queue: Q, private val journal: OverrideJournalKeyStore.Session, private val sessionId: UUID) : AutoCloseable {
+        private fun <T> access(block: () -> T): T = synchronized(owner) {
+            check(owner.active === this) { "Mutation session unavailable" }
+            try { block() } catch (failure: Throwable) {
+                try { owner.close() } catch (cleanup: Throwable) { if (cleanup !== failure) failure.addSuppressed(cleanup) }
+                throw failure
+            }
+        }
+        private fun hasPendingOverride(key: P.Key) = journal.pendingRequests().any { it.key == key }
+        fun writeBlockers(key: P.Key): Set<WriteBlocker> = access {
+            buildSet {
+                if (queue.snapshot(key) != null) add(WriteBlocker.QUEUE_ENTRY)
+                if (hasPendingOverride(key)) add(WriteBlocker.PENDING_OVERRIDE)
+            }
+        }
+        // Check and persist under the owner's same monitor, with both durable stores locked.
+        fun enqueue(local: P.Observation, remote: P.Remote, baseline: P.Observation?) = access {
+            if (hasPendingOverride(local.key)) Q.Enqueue.CONFLICT
+            else if (P.plan(local, remote, baseline).operationId?.let { journal.isFenced(it) } == true) Q.Enqueue.FENCED
+            else queue.enqueue(local, remote, baseline)
+        }
+        fun snapshot(key: P.Key) = access { queue.snapshot(key) }
+        fun keys() = access { queue.keys() }
+        fun recoveryRequests() = access { queue.recoveryRequests() }
+        fun fenceCount() = access { queue.fenceCount() }
+        fun claim(local: P.Observation, remote: P.Remote, baseline: P.Observation?, context: P.WriteContext?, nowMs: Long, today: LocalDate) =
+            access {
+                require(nowMs >= 0)
+                if (hasPendingOverride(local.key) || P.plan(local, remote, baseline).operationId?.let { journal.isFenced(it) } == true) null else queue.claim(local, remote, baseline, context, nowMs, today)
+            }
+        fun recordFailure(claim: Q.Claim, nowMs: Long, failure: Q.Failure, sqlState: String? = null) =
+            access { queue.recordFailure(claim, nowMs, failure, sqlState) }
+        fun hold(claim: Q.Claim) = access { queue.hold(claim) }
+        fun acknowledge(claim: Q.Claim, receipt: Q.Receipt) = access { queue.acknowledge(claim, receipt) }
+        fun beginLookup(key: P.Key, entryId: UUID, context: Q.ReadContext?) = access { queue.beginLookup(key, entryId, context) }
+        fun reconcile(lookup: Q.Lookup, context: Q.ReadContext?, receipt: Q.Receipt?) = access { queue.reconcile(lookup, context, receipt) }
+        fun beginFence(key: P.Key, entryId: UUID, context: Q.FenceContext) = access {
+            // A legacy overlapping override might share the server fence identity.
+            // Resolve it through its own receipt path before permitting cancellation.
+            if (hasPendingOverride(key)) null else queue.beginFence(key, entryId, context, sessionId)
+        }
+        fun reconcileFenceCommitted(attempt: Q.FenceAttempt, context: Q.FenceContext, receipt: Q.Receipt?) = access {
+            queue.reconcileFenceCommitted(attempt, context, sessionId, receipt)
+        }
+        fun reconcileFenced(attempt: Q.FenceAttempt, context: Q.FenceContext, proof: Q.FenceProof?,
+            local: P.Observation, baseline: P.Observation, remote: P.Remote, baselineVerification: P.Evidence) = access {
+            queue.reconcileFenced(attempt, context, sessionId, proof, local, baseline, remote, baselineVerification)
+        }
+        /** Single gateway reply entry point. Even an invalid response consumes its matching
+         * attempt; a stale response cannot consume a replacement attempt. No I/O under this lock. */
+        fun reconcileFenceReply(attempt: Q.FenceAttempt, context: Q.FenceContext,
+            channel: AttendanceFenceWire.VerifiedChannel?, status: Int, contentType: String?, body: ByteArray,
+            local: P.Observation, baseline: P.Observation, remote: P.Remote, baselineVerification: P.Evidence): Boolean = access {
+            when (val reply = AttendanceFenceWire.decode(attempt, channel, status, contentType, body)) {
+                is AttendanceFenceWire.Outcome.Committed -> queue.reconcileFenceCommitted(attempt, context, sessionId, reply.receipt)
+                is AttendanceFenceWire.Outcome.Fenced -> queue.reconcileFenced(attempt, context, sessionId,
+                    reply.proof, local, baseline, remote, baselineVerification)
+                null -> queue.reconcileFenceCommitted(attempt, context, sessionId, null)
+            }
+        }
+        fun removeTerminal(key: P.Key, entryId: UUID) = access { queue.removeTerminal(key, entryId) }
+        fun removeAcknowledged(key: P.Key, entryId: UUID, baseline: P.Observation, remote: P.Remote, context: Q.ReadContext?) =
+            access { queue.removeAcknowledged(key, entryId, baseline, remote, context) }
+        fun removeSupersededAcknowledged(key: P.Key, entryId: UUID, local: P.Observation,
+            baseline: P.Observation, remote: P.Remote, context: Q.ReadContext?,
+            baselineVerification: P.Evidence, explicitlyConfirmed: Boolean) = access {
+            queue.removeSupersededAcknowledged(key, entryId, local, baseline, remote, context,
+                baselineVerification, explicitlyConfirmed)
+        }
+        // Even an acknowledged queue entry must first finish its existing baseline/removal contract.
+        fun reserveOverride(request: O.FinalRequest, context: P.WriteContext?, today: LocalDate) = access {
+            if (queue.snapshot(request.proposal.key) != null || queue.isFenced(request.operationId)) null else journal.reserve(request, context, today)
+        }
+        fun pendingOverrides() = access { journal.pendingRequests() }
+        fun overrideUsage() = access { journal.usage() }
+        fun beginOverrideLookup(operationId: String, context: Q.ReadContext) = access { journal.beginLookup(operationId, context) }
+        fun reconcileOverride(lookup: ConfirmedOverrideJournal.Lookup, receipt: Q.Receipt?, context: Q.ReadContext,
+            settlement: ConfirmedOverrideJournal.Settlement? = null) =
+            access { journal.reconcile(lookup, receipt, context, settlement) }
+        fun beginOverrideFence(operationId: String, context: Q.FenceContext) = access { journal.beginFence(operationId, context) }
+        fun reconcileOverrideFenced(attempt: ConfirmedOverrideJournal.FenceAttempt, context: Q.FenceContext,
+            proof: ConfirmedOverrideJournal.FenceProof?, settlement: ConfirmedOverrideJournal.Settlement?) = access {
+            journal.reconcileFenced(attempt, context, proof, settlement)
+        }
+        fun reconcileOverrideFenceReply(attempt: ConfirmedOverrideJournal.FenceAttempt, context: Q.FenceContext,
+            channel: AttendanceFenceWire.VerifiedChannel?, status: Int, contentType: String?, body: ByteArray,
+            settlement: ConfirmedOverrideJournal.Settlement?) = access {
+            when (val reply = AttendanceFenceWire.decodeOverride(attempt,channel,status,contentType,body)) {
+                is AttendanceFenceWire.OverrideOutcome.Committed -> journal.reconcileFenceCommitted(attempt,context,reply.receipt,settlement)
+                is AttendanceFenceWire.OverrideOutcome.Fenced -> journal.reconcileFenced(attempt,context,reply.proof,settlement)
+                null -> journal.reconcileFenced(attempt,context,null,null)
+            }
+        }
+        /** Called by the future transport on loss of verified connectivity or session evidence.
+         * Invalidate both stores and outstanding attempts. No automatic resend.
+         * A delayed event cannot invalidate a replacement session. The adapter must cancel
+         * its own I/O and perform fresh authentication before opening another session. */
+        fun connectionLost(): Boolean = synchronized(owner) {
+            if (owner.active !== this) false
+            else access {
+                queue.quarantineInterruptedSends()
+                owner.close()
+                true
+            }
+        }
+        override fun close() = synchronized(owner) { if (owner.active === this) owner.close() }
+        override fun toString() = "AttendanceMutationSession(redacted)"
+    }
+
+    companion object {
+        internal fun forTest(root: File, keys: SyncQueueKeyStore.KeyBackend) =
+            AttendanceMutationSession(SyncQueueKeyStore.forTest(root, keys), OverrideJournalKeyStore.forTest(root, keys))
+    }
+}
