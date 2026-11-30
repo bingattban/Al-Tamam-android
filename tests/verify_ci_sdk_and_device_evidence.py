@@ -12,12 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 class DeviceCompletion(unittest.TestCase):
     def test_expected_groups_equal_instrumentation_registry(self):
         source = (ROOT / "app/src/androidTest/java/com/altamam/app/FoundationInstrumentation.kt").read_text()
-        self.assertEqual(re.findall(r'^\s*runCheck\("([^"]+)"\)', source, re.M), EXPECTED)
+        self.assertEqual(re.findall(r'^\s*runCheck\("([^"]+)",', source, re.M), EXPECTED)
 
     def test_full_sequence_required(self):
         lines = [line for name in EXPECTED for line in
                  (f"CI_CHECK_START: {name}", f"CI_CHECK_PASS: {name} (1ms)")]
-        self.assertEqual(validate("\n".join(lines)), 15)
+        self.assertEqual(validate("\n".join(lines)), 16)
         cases = [lines[:-1], lines[2:], lines + lines[:2], lines[2:4] + lines[:2] + lines[4:],
                  lines[:-1] + ["CI_CHECK_PASS: invalid (1ms)"],
                  lines[:-1] + [f"CI_CHECK_PASS: {EXPECTED[-1]}"],

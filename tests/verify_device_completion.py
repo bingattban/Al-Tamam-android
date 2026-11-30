@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 import sys
 
-EXPECTED = ["exerciseFreshDatabase","exerciseUpgrade","ReminderMigrationChecks","exerciseCorruptionPreservation","RepositoryFoundationChecks","RepositoryAttendanceChecks","MandatoryAttendanceChecks","MandatorySecondChecks","MembershipInstrumentationChecks","QuickAttendanceInstrumentationChecks","PreLinkRequirementsChecks","exerciseArabicPdf","exerciseBackupDirectoryDurability","exerciseExcelXmlSecurity","exerciseSyncKeyStore"]
+EXPECTED = ["exerciseFreshDatabase","exerciseUpgrade","ReminderMigrationChecks","exerciseCorruptionPreservation","RepositoryFoundationChecks","RepositoryAttendanceChecks","MandatoryAttendanceChecks","MandatorySecondChecks","MembershipInstrumentationChecks","QuickAttendanceInstrumentationChecks","PreLinkRequirementsChecks","exerciseArabicPdf","exerciseBackupDirectoryDurability","exerciseExcelXmlSecurity","exerciseSyncKeyStore","MigrationApprovalKeyChecks"]
 MARKER = re.compile(r"^CI_CHECK_(START|PASS): ([A-Za-z][A-Za-z0-9_]*)(?: \(([0-9]+)ms\))?\s*$")
 
 def validate(log, expected=EXPECTED):

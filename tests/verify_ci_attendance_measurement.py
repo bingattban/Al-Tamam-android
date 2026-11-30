@@ -15,7 +15,7 @@ ATT=(DEVICE/"RepositoryAttendanceChecks.kt").read_text()
 class AttendanceMeasurement(unittest.TestCase):
     def test_dependent_sequence_and_timing_registry(self):
         self.assertEqual(GROUPS["attendance"],["RepositoryAttendanceChecks"])
-        self.assertEqual(partition(GROUPS),15)
+        self.assertEqual(partition(GROUPS),16)
         self.assertIn("MembershipInstrumentationChecks",GROUPS["foundation"])
         self.assertNotIn("MembershipInstrumentationChecks",GROUPS["repository"])
         self.assertEqual(re.findall(r'completedSection\("([a-z-]+)"\)',ATT),
@@ -53,6 +53,6 @@ class AttendanceMeasurement(unittest.TestCase):
                 log.write_text(contents)
                 record(root,name,log,results/f"altamam-shard-1-{name}",ENV)
             report=summarize(root,results,dict(ENV,GITHUB_STEP_SUMMARY=""))
-            self.assertEqual(report["coverage"],15)
-            self.assertEqual(len(report["group_check_ms"]),15)
+            self.assertEqual(report["coverage"],16)
+            self.assertEqual(len(report["group_check_ms"]),16)
             self.assertEqual(report["attendance_section_ms"],{"monthly-pagination":42})

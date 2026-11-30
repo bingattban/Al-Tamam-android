@@ -22,7 +22,34 @@ import java.util.UUID
 class FoundationInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        partitionName = arguments?.getString("ci_partition") ?: "full"
         start()
+    }
+
+    private var activeCheck = "initialization"
+    private var partitionName = "full"
+    private var selectedChecks: Set<String>? = null
+    private val partitions = mapOf(
+        "attendance" to setOf("RepositoryAttendanceChecks"),
+        "repository" to setOf("RepositoryFoundationChecks", "MandatoryAttendanceChecks", "MandatorySecondChecks", "QuickAttendanceInstrumentationChecks", "PreLinkRequirementsChecks"),
+        "foundation" to setOf("exerciseFreshDatabase", "exerciseUpgrade", "ReminderMigrationChecks", "exerciseCorruptionPreservation", "MembershipInstrumentationChecks", "exerciseArabicPdf", "exerciseBackupDirectoryDurability", "exerciseExcelXmlSecurity", "exerciseSyncKeyStore", "MigrationApprovalKeyChecks")
+    )
+
+    // The acceptance APK contains only disposable synthetic data. Emit named checkpoints
+    // and source frames, rather than dumping device state or credentials.
+    private val completed = mutableListOf<String>()
+    private fun evidence(): String = completed.joinToString(separator = "\n", postfix = "\n") { "PASS_STAGE: $it" }
+
+    private fun runCheck(name: String, stageName: String, action: () -> Unit) {
+        if (selectedChecks?.contains(name) == false) return
+        activeCheck = name
+        sendStatus(1, Bundle().apply { putString("altamam_stage", stageName) })
+        val start = android.os.SystemClock.elapsedRealtime()
+        sendStatus(1, Bundle().apply { putString("stream", "\nCI_CHECK_START: $name\n") })
+        action()
+        completed.add(stageName)
+        val elapsed = android.os.SystemClock.elapsedRealtime() - start
+        sendStatus(1, Bundle().apply { putString("stream", "\nCI_CHECK_PASS: $name (${elapsed}ms)\n") })
     }
 
     override fun onStart() {
@@ -33,40 +60,47 @@ class FoundationInstrumentation : Instrumentation() {
             finish(Activity.RESULT_CANCELED, result)
             return
         }
-        val completed = mutableListOf<String>()
-        var current = "initialization"
-        fun stage(name: String, action: () -> Unit) {
-            current = name
-            sendStatus(1, Bundle().apply { putString("altamam_stage", name) })
-            action()
-            completed.add(name)
+        if (partitionName != "full") {
+            selectedChecks = partitions[partitionName]
+            if (selectedChecks == null) {
+                result.putString("stream", "\nFAIL: unknown device partition.\n")
+                finish(Activity.RESULT_CANCELED, result)
+                return
+            }
         }
-        fun evidence(): String = completed.joinToString(separator = "\n", postfix = "\n") { "PASS_STAGE: $it" }
         try {
-            stage("fresh-database") { exerciseFreshDatabase() }
-            stage("upgrade") { exerciseUpgrade() }
-            stage("reminder-migration") { ReminderMigrationChecks.run(targetContext) }
-            stage("corruption-preservation") { exerciseCorruptionPreservation() }
-            stage("repository-foundation") { RepositoryFoundationChecks.run(targetContext) }
-            stage("repository-attendance") { RepositoryAttendanceChecks.run(targetContext) }
-            stage("mandatory-attendance") { MandatoryAttendanceChecks.run(targetContext) }
-            stage("mandatory-second") { MandatorySecondChecks.run(targetContext) }
-            stage("membership") { MembershipInstrumentationChecks.run(targetContext) }
-            stage("quick-attendance") { QuickAttendanceInstrumentationChecks.run(targetContext) }
-            stage("prelink") { PreLinkRequirementsChecks.run(targetContext) }
-            stage("arabic-pdf") { exerciseArabicPdf() }
-            stage("backup-durability") { exerciseBackupDirectoryDurability() }
-            stage("excel-xml") { exerciseExcelXmlSecurity() }
-            stage("sync-keystore") { exerciseSyncKeyStore() }
-            stage("migration-approval-keystore") { MigrationApprovalKeyChecks.run(targetContext) }
+            runCheck("exerciseFreshDatabase", "fresh-database") { exerciseFreshDatabase() }
+            runCheck("exerciseUpgrade", "upgrade") { exerciseUpgrade() }
+            runCheck("ReminderMigrationChecks", "reminder-migration") { ReminderMigrationChecks.run(targetContext) }
+            runCheck("exerciseCorruptionPreservation", "corruption-preservation") { exerciseCorruptionPreservation() }
+            runCheck("RepositoryFoundationChecks", "repository-foundation") { RepositoryFoundationChecks.run(targetContext) }
+            runCheck("RepositoryAttendanceChecks", "repository-attendance") {
+                RepositoryAttendanceChecks.run(targetContext) { name, elapsed ->
+                    sendStatus(1, Bundle().apply { putString("stream", "\nCI_ATTENDANCE_TIMING: $name (${elapsed}ms)\n") })
+                }
+            }
+            runCheck("MandatoryAttendanceChecks", "mandatory-attendance") { MandatoryAttendanceChecks.run(targetContext) }
+            runCheck("MandatorySecondChecks", "mandatory-second") { MandatorySecondChecks.run(targetContext) }
+            runCheck("MembershipInstrumentationChecks", "membership") { MembershipInstrumentationChecks.run(targetContext) }
+            runCheck("QuickAttendanceInstrumentationChecks", "quick-attendance") { QuickAttendanceInstrumentationChecks.run(targetContext) }
+            runCheck("PreLinkRequirementsChecks", "prelink") { PreLinkRequirementsChecks.run(targetContext) }
+            runCheck("exerciseArabicPdf", "arabic-pdf") { exerciseArabicPdf() }
+            runCheck("exerciseBackupDirectoryDurability", "backup-durability") { exerciseBackupDirectoryDurability() }
+            runCheck("exerciseExcelXmlSecurity", "excel-xml") { exerciseExcelXmlSecurity() }
+            runCheck("exerciseSyncKeyStore", "sync-keystore") { exerciseSyncKeyStore() }
+            runCheck("MigrationApprovalKeyChecks", "migration-approval-keystore") { MigrationApprovalKeyChecks.run(targetContext) }
+            if (partitionName != "full") {
+                result.putString("stream", "\n" + evidence() + "PASS: device partition $partitionName\n")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             result.putString("stream", "\n" + evidence() + "PASS: fresh V8, corruption preservation, persistent reopen, real SQLiteOpenHelper V1 -> V8, invalid-date rejection, isolated repository RBAC, employee history, attendance/rollover/correction/import, report/analytics parity, read-only alerts, encrypted restore round-trip, T03/T04/T08–T15 isolated repository scenarios, T16–T26/T30 repository and Excel scenarios, J07 membership return, archive and encrypted restore, quick attendance atomic commit and rejection checks, Arabic PDF multipage rendering, embedded font marker and serialization revocation, backup directory durability, Excel XML security, sync AndroidKeyStore, migration approval AndroidKeyStore\n")
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
-            // Report only fixed stage labels and source locations, not exception messages,
-            // SQL statements, fixture values, credentials or full stack traces.
+            // Only fixed labels and source locations; never exception messages or fixture values.
             val frame = e.stackTrace.firstOrNull { it.className.startsWith("com.altamam.app.") }
             val location = frame?.let { "${it.className}.${it.methodName}:${it.lineNumber}" } ?: "unavailable"
-            result.putString("stream", "\n" + evidence() + "FAIL: stage=$current type=${e.javaClass.simpleName} source=$location\n")
+            result.putString("stream", "\n" + evidence() + "FAIL: $activeCheck type=${e.javaClass.simpleName} source=$location\n")
             finish(Activity.RESULT_CANCELED, result)
         }
     }

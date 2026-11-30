@@ -18,6 +18,10 @@ test=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$test"
 "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$app" | grep -F "package: name='com.altamam.app.acceptance'" >/dev/null
 "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$test" | grep -F "package: name='com.altamam.app.acceptance.test'" >/dev/null
+"$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$app" > "$RUNNER_TEMP/altamam-apk-permissions.txt"
+python3 tests/check_build_integrity.py local-apk "$RUNNER_TEMP/altamam-apk-permissions.txt"
+"$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$test" > "$RUNNER_TEMP/altamam-test-apk-permissions.txt"
+python3 tests/check_build_integrity.py local-test-apk "$RUNNER_TEMP/altamam-test-apk-permissions.txt"
 cp "$app" "$out/app.apk"
 cp "$test" "$out/test.apk"
 python3 tests/ci_parallel_evidence.py create-pair "$out"

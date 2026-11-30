@@ -35,7 +35,7 @@ class ParallelEvidence(unittest.TestCase):
             for name in GROUPS:
                 log = Path(tmp)/f"{name}.log"; log.write_text(log_for(name))
                 record(root,name,log,results/f"altamam-shard-1-{name}",ENV)
-            self.assertEqual(aggregate(root,results,ENV),15)
+            self.assertEqual(aggregate(root,results,ENV),16)
             with self.assertRaises(ValueError):
                 aggregate(root,results,dict(ENV,GITHUB_RUN_ATTEMPT="2"))
             (root/"app.apk").write_text("changed")

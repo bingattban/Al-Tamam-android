@@ -104,7 +104,7 @@ def prepare_pr(root, results, out, env=os.environ):
         raise ValueError("incomplete partition coverage")
     # A failed reference cannot be replaced using this function outside a PR.
     out.mkdir()
-    name = "Al-Tamam-V8-Phase93-acceptance-debug.apk"
+    name = "Al-Tamam-V8-acceptance-debug.apk"
     shutil.copyfile(root/"app.apk", out/name)
     if digest(out/name) != pair["sha256"]["app.apk"]:
         raise ValueError("final APK digest mismatch")
@@ -159,7 +159,7 @@ if __name__ == "__main__":
         elif mode == "record" and len(args) == 4:
             record(Path(args[0]), args[1], Path(args[2]), Path(args[3]))
         elif mode == "aggregate" and len(args) == 2:
-            print(f"PASS: independent device coverage {aggregate(Path(args[0]), Path(args[1]))}/15")
+            print(f"PASS: independent device coverage {aggregate(Path(args[0]), Path(args[1]))}/{len(EXPECTED)}")
         elif mode == "prepare-pr" and len(args) == 3:
             prepare_pr(Path(args[0]), Path(args[1]), Path(args[2]))
         elif mode == "summarize" and len(args) == 2:

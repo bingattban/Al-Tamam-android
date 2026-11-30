@@ -25,7 +25,7 @@ class FinalAudit(unittest.TestCase):
                  or git_blob((ROOT/p).read_bytes())!=sha]
         self.assertEqual(changed,[])
         self.assertNotEqual(git_blob(b"fixture"),git_blob(b"changed"))
-        self.assertEqual(partition(GROUPS),15)
+        self.assertEqual(partition(GROUPS),16)
 
     def test_historical_evidence_is_not_controlled_benchmark(self):
         data=json.loads((ROOT/"tests/ci_final_observed_runs.json").read_text())

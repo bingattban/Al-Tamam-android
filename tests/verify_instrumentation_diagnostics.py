@@ -5,15 +5,15 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "app/src/androidTest/java/com/altamam/app/FoundationInstrumentation.kt"
-EXPECTED = ["exerciseFreshDatabase","exerciseUpgrade","ReminderMigrationChecks","exerciseCorruptionPreservation","RepositoryFoundationChecks","RepositoryAttendanceChecks","MandatoryAttendanceChecks","MandatorySecondChecks","MembershipInstrumentationChecks","QuickAttendanceInstrumentationChecks","PreLinkRequirementsChecks","exerciseArabicPdf","exerciseBackupDirectoryDurability","exerciseExcelXmlSecurity","exerciseSyncKeyStore"]
+EXPECTED = ["exerciseFreshDatabase","exerciseUpgrade","ReminderMigrationChecks","exerciseCorruptionPreservation","RepositoryFoundationChecks","RepositoryAttendanceChecks","MandatoryAttendanceChecks","MandatorySecondChecks","MembershipInstrumentationChecks","QuickAttendanceInstrumentationChecks","PreLinkRequirementsChecks","exerciseArabicPdf","exerciseBackupDirectoryDurability","exerciseExcelXmlSecurity","exerciseSyncKeyStore","MigrationApprovalKeyChecks"]
 
 class InstrumentationDiagnostics(unittest.TestCase):
     def test_all_named_checks_are_still_executed_in_order(self):
         source = SOURCE.read_text()
-        actual = re.findall(r'^\s*runCheck\("([^"]+)"\) \{', source, re.MULTILINE)
+        actual = re.findall(r'^\s*runCheck\("([^"]+)", "[a-z-]+"\) \{', source, re.MULTILINE)
         self.assertEqual(actual, EXPECTED)
-        self.assertLess(source.index('if (targetContext.packageName != "com.altamam.app.acceptance")'), source.index('runCheck("exerciseFreshDatabase")'))
-        self.assertLess(source.index('runCheck("exerciseSyncKeyStore")'), source.index('finish(Activity.RESULT_OK, result)'))
+        self.assertLess(source.index('if (targetContext.packageName != "com.altamam.app.acceptance")'), source.index('runCheck("exerciseFreshDatabase",'))
+        self.assertLess(source.index('runCheck("MigrationApprovalKeyChecks",'), source.index('finish(Activity.RESULT_OK, result)'))
 
     def test_diagnostics_do_not_convert_failure_into_success(self):
         source = SOURCE.read_text()

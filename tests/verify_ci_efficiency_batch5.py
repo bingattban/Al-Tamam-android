@@ -36,7 +36,7 @@ class EfficiencyBatch5(unittest.TestCase):
                 log=base/f"{name}.log";log.write_text(log_for(name))
                 evidence.record(root,name,log,results/f"altamam-shard-1-{name}",env)
             with patch.object(evidence,"verify_pair",wraps=evidence.verify_pair) as pair, patch.object(evidence,"read_log",wraps=evidence.read_log) as read:
-                self.assertEqual(evidence.summarize(root,results,env)["coverage"],15)
+                self.assertEqual(evidence.summarize(root,results,env)["coverage"],16)
                 self.assertEqual(pair.call_count,1)
                 self.assertEqual(read.call_count,3)
             with patch.object(evidence,"verify_pair",wraps=evidence.verify_pair) as pair:

@@ -48,10 +48,12 @@ class AcceptanceInventory(unittest.TestCase):
 
     def test_device_inventory_remains_and_real_cloud_gate_is_required(self):
         device = (ROOT / "app/src/androidTest/java/com/altamam/app/FoundationInstrumentation.kt").read_text()
-        groups = re.findall(r'^\s*runCheck\("([^"]+)"\)', device, re.M)
+        groups = re.findall(r'^\s*runCheck\("([^"]+)",', device, re.M)
         self.assertGreaterEqual(len(groups), self.baseline["expected_minimum_device_groups"])
         self.assertEqual(len(groups), len(set(groups)))
         cloud = (ROOT / "tests/run_cloud_acceptance.sh").read_text()
         self.assertIn("tests/run_cloud_sql_checks.py --with-gateway", cloud)
-        self.assertIn("PASS: 11 schema files and 11 SQL fixture suites", cloud)
-        self.assertIn("PASS: real gateway normal/override, commit failure, rollback, contention and replay", cloud)
+        from review_local_acceptance_evidence import DB_MARKERS
+        self.assertIn("cloud_logs_pass", cloud)
+        self.assertIn("PASS: 11 schema files and 11 SQL fixture suites", DB_MARKERS)
+        self.assertIn("PASS: real gateway normal/override, commit failure, rollback, contention and replay", DB_MARKERS)

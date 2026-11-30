@@ -36,11 +36,11 @@ class AdvancedFinal(unittest.TestCase):
                 prepare_pr(root,results,out,dict(env,GITHUB_RUN_ATTEMPT="2"))
             self.assertFalse(out.exists())
             pair=prepare_pr(root,results,out,env)
-            apk=out/"Al-Tamam-V8-Phase93-acceptance-debug.apk"
+            apk=out/"Al-Tamam-V8-acceptance-debug.apk"
             self.assertEqual(digest(apk),pair["sha256"]["app.apk"])
             self.assertEqual((out/"SOURCE_COMMIT.txt").read_text().strip(),ENV["GITHUB_SHA"])
             self.assertEqual((out/"SHA256SUMS.txt").read_text().split()[0],digest(apk))
-            self.assertEqual(summarize(root,results,env)["coverage"],15)
+            self.assertEqual(summarize(root,results,env)["coverage"],16)
 
     def test_reference_mode_and_gate_order(self):
         source=(ROOT/".github/workflows/android-acceptance.yml").read_text()
@@ -62,7 +62,7 @@ class AdvancedFinal(unittest.TestCase):
     def test_no_deleted_coverage_or_production_changes_in_policy(self):
         manifest=json.loads((ROOT/"tests/ci_device_partitions.json").read_text())
         self.assertEqual(manifest["status"],"parallel_pr_full_reference_main_and_manual")
-        self.assertEqual(sum(len(v) for v in manifest["groups"].values()),15)
+        self.assertEqual(sum(len(v) for v in manifest["groups"].values()),16)
         self.assertEqual(manifest["groups"]["attendance"],["RepositoryAttendanceChecks"])
         runner=(ROOT/"tests/run_android_ci.sh").read_text()
         self.assertIn("python3 tests/verify_device_completion.py",runner)

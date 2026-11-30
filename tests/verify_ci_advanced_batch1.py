@@ -51,7 +51,7 @@ class AdvancedCi(unittest.TestCase):
         groups = json.loads(MANIFEST.read_text())["groups"]
         log = "\n".join(line for name in EXPECTED for line in
                         (f"CI_CHECK_START: {name}", f"CI_CHECK_PASS: {name} (1ms)"))
-        self.assertEqual(verify(log, groups), 15)
+        self.assertEqual(verify(log, groups), 16)
         with self.assertRaises(ValueError):
             verify(log.splitlines()[0], groups)
         for mode in ("missing", "duplicate", "reordered"):
