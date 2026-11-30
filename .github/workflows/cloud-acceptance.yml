@@ -18,11 +18,28 @@ jobs:
           persist-credentials: false
       - name: Install isolated test prerequisites
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-16 python3-psycopg python3-jwt python3-cryptography
+          TIMEFORMAT='CI_TIMING postgres-prerequisites %3R seconds'
+          # Hosted image may already contain the approved server and Python driver.
+          # Only skip apt when all real server tools and the exact major are present.
+          pg_ready() {
+            local tool
+            for tool in postgres initdb pg_ctl psql; do
+              [[ -x "/usr/lib/postgresql/16/bin/$tool" ]] || return 1
+              "/usr/lib/postgresql/16/bin/$tool" --version | grep -Eq '\(PostgreSQL\) 16\.' || return 1
+            done
+            /usr/bin/python3 -c 'import psycopg, jwt, cryptography; assert psycopg.__version__.split(".")[0] == "3"'
+          }
+          if pg_ready; then
+            echo 'CI_PREREQUISITES: preinstalled PostgreSQL 16 and psycopg 3, JWT, cryptography verified'
+          else
+            time sudo apt-get update
+            time sudo apt-get install -y --no-install-recommends postgresql-16 python3-psycopg python3-jwt python3-cryptography
+            pg_ready
+          fi
       - name: Run host and real PostgreSQL acceptance gates
         run: |
           export PATH="/usr/lib/postgresql/16/bin:$PATH"
           postgres --version
           /usr/bin/python3 -c 'import psycopg; print("psycopg", psycopg.__version__)'
-          bash tests/run_cloud_acceptance.sh /usr/bin/python3
+          TIMEFORMAT='CI_TIMING cloud-total %3R seconds'
+          time /usr/bin/python3 tests/ci_observe.py cloud bash tests/run_cloud_acceptance.sh /usr/bin/python3 --parallel
