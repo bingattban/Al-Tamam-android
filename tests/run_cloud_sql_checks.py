@@ -382,10 +382,14 @@ def run_checks(with_gateway=False):
         socket.mkdir(mode=0o700)
         def run(name, *args, **kwargs):
             return subprocess.run([binaries[name], *map(str, args)], env=env, check=True, **kwargs)
+        setup_start = time.monotonic()
         run('initdb', '-D', data, '--auth=trust', '--username=altamam_test', '--encoding=UTF8', '--no-locale', timeout=90)
+        print(f'CI_TIMING postgres-initdb {time.monotonic()-setup_start:.3f} seconds', flush=True)
         try:
+            start = time.monotonic()
             run('pg_ctl', '-D', data, '-l', root / 'postgres.log', '-o',
                 f"-h '' -k {socket} -p 55439", '-w', '-t', '30', 'start', timeout=45)
+            print(f'CI_TIMING postgres-start {time.monotonic()-start:.3f} seconds', flush=True)
             def sql(*args, **kwargs):
                 return run('psql', '-X', '-w', '-h', socket, '-p', '55439', '-U', 'altamam_test',
                     '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', *args, timeout=180, **kwargs)

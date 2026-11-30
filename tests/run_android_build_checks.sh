@@ -11,6 +11,93 @@ case "$1" in
     *) usage ;;
 esac
 args=(--console=plain)
+cc_mode=false
+reuse_mode=false
+# Experimental options are strictly opt-in on manual isolated CI only.
+if [[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "$1" == debug && $# -eq 1 ]]; then
+    cc_mode=${CI_GRADLE_CONFIGURATION_CACHE:-false}
+    reuse_mode=${CI_GRADLE_OFFLINE_AFTER_REPORTS:-false}
+    for flag in "$cc_mode" "$reuse_mode"; do
+        [[ "$flag" == true || "$flag" == false ]] || { echo 'Invalid Gradle experiment flag' >&2; exit 2; }
+    done
+fi
+# CI caches Gradle dependencies, not prior task outputs or test results.
+# A bounded tuning policy: select the larger heap only on a roomy Linux runner.
+# Arguments are numbers (logical CPUs and available KiB); no machine identifiers.
+# Balanced is opt-in on manual CI or the exact dedicated diagnostic workflow.
+# The ordinary push/PR acceptance profile and local build modes are unchanged.
+ci_balanced_allowed() {
+    [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]] ||
+        [[ "${GITHUB_EVENT_NAME:-}" == push && "${CI_BUILD_BENCHMARK:-}" == true &&
+           "${GITHUB_REF:-}" == refs/heads/ci-build-benchmark-balanced-129 &&
+           "${GITHUB_WORKFLOW_REF:-}" == "${GITHUB_REPOSITORY:-}/.github/workflows/gradle-build-benchmark.yml@refs/heads/ci-build-benchmark-balanced-129" ]]
+}
+ci_gradle_profile() {
+    local cpus=$1 available_kib=$2
+    if [[ "$cpus" =~ ^[0-9]+$ && "$available_kib" =~ ^[0-9]+$ ]] &&
+       (( cpus >= 4 && available_kib >= 10485760 )); then
+        printf '%s\n' tuned
+    else
+        printf '%s\n' baseline
+    fi
+}
+
+if [[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true ]]; then
+    args+=(--no-build-cache --no-configuration-cache)
+    # Only the isolated debug acceptance run is eligible. All other modes,
+    # including normal/release/probe and phone IDE builds, retain their settings.
+    if [[ "$1" == debug ]]; then
+        case "${CI_GRADLE_PROFILE:-baseline}" in
+            auto)
+                cpus=$(nproc)
+                available_kib=$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo)
+                # Respect a tighter cgroup v2 memory budget when one is present.
+                if [[ -r /sys/fs/cgroup/memory.max && -r /sys/fs/cgroup/memory.current ]]; then
+                    limit=$(cat /sys/fs/cgroup/memory.max)
+                    used=$(cat /sys/fs/cgroup/memory.current)
+                    if [[ "$limit" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ ]]; then
+                        remaining=$(( (limit - used) / 1024 ))
+                        if (( remaining < 0 )); then remaining=0; fi
+                        if [[ "$available_kib" =~ ^[0-9]+$ ]] && (( remaining < available_kib )); then
+                            available_kib=$remaining
+                        fi
+                    fi
+                fi
+                profile=$(ci_gradle_profile "$cpus" "$available_kib")
+                printf 'CI_GRADLE_RESOURCES cpu=%s available_kib=%s profile=%s\n' "$cpus" "$available_kib" "$profile"
+                if [[ "$profile" == tuned ]]; then
+                    args+=('--max-workers=4' '-Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8')
+                fi
+                ;;
+            balanced)
+                # Candidate: avoid CPU contention without changing task inventory.
+                # Fall back to baseline if the host cannot safely run three workers.
+                cpus=$(nproc)
+                available_kib=$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo)
+                if [[ -r /sys/fs/cgroup/memory.max && -r /sys/fs/cgroup/memory.current ]]; then
+                    limit=$(cat /sys/fs/cgroup/memory.max)
+                    used=$(cat /sys/fs/cgroup/memory.current)
+                    if [[ "$limit" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ ]]; then
+                        remaining=$(( (limit - used) / 1024 ))
+                        if (( remaining < 0 )); then remaining=0; fi
+                        if [[ "$available_kib" =~ ^[0-9]+$ ]] && (( remaining < available_kib )); then
+                            available_kib=$remaining
+                        fi
+                    fi
+                fi
+                profile=baseline
+                if ci_balanced_allowed && [[ "$cpus" =~ ^[0-9]+$ && "$available_kib" =~ ^[0-9]+$ ]] &&
+                    (( cpus >= 4 && available_kib >= 10485760 )); then
+                    profile=balanced
+                    args+=('--max-workers=3' '-Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8')
+                fi
+                printf 'CI_GRADLE_RESOURCES cpu=%s available_kib=%s profile=%s\n' "$cpus" "$available_kib" "$profile"
+                ;;
+            baseline) printf '%s\n' 'CI_GRADLE_PROFILE: baseline' ;;
+            *) printf '%s\n' 'Invalid CI_GRADLE_PROFILE; expected auto, baseline or balanced.' >&2; exit 2 ;;
+        esac
+    fi
+fi
 if [[ $# -eq 2 ]]; then
     [[ "$2" == --offline ]] || usage
     args+=(--offline)
@@ -33,18 +120,54 @@ printf 'Build evidence directory: %s\n' "$log_dir"
 run() {
     local label=$1; shift
     printf '\n== %s ==\n' "$label"
-    if bash ./gradlew "${args[@]}" "$@" 2>&1 | tee "$log_dir/$label.log"; then
+    local TIMEFORMAT="CI_TIMING gradle-$label %3R seconds"
+    local attempt=1
+    local -a retry_args=() task_args=("${args[@]}")
+    if [[ "$label" == lint || "$label" == assemble ]]; then
+        if [[ "$cc_mode" == true ]]; then
+            task_args=()
+            for arg in "${args[@]}"; do
+                [[ "$arg" == --no-configuration-cache ]] || task_args+=("$arg")
+            done
+            task_args+=(--configuration-cache --configuration-cache-problems=fail)
+        fi
+        if [[ "$reuse_mode" == true ]]; then task_args+=(--offline); fi
+    fi
+    while :; do
+    if time bash ./gradlew "${task_args[@]}" "${retry_args[@]}" "$@" 2>&1 | tee "$log_dir/$label-attempt-$attempt.log"; then
         # Gradle's dependency report may exit successfully despite unresolved entries.
-        if [[ "$label" == *-dependencies ]] && grep -Eq '(^|[[:space:]])FAILED([[:space:]]|$)' "$log_dir/$label.log"; then
+        if [[ "$label" == *-dependencies ]] && grep -Eq '(^|[[:space:]])FAILED([[:space:]]|$)' "$log_dir/$label-attempt-$attempt.log"; then
             printf 'FAIL: %s contains unresolved dependencies; no build acceptance granted.\n' "$label" >&2
             return 1
         fi
+        if [[ " $* " == *" :app:ciAcceptanceDependencies "* ]]; then
+            for configuration in debugCompileClasspath debugRuntimeClasspath debugAndroidTestCompileClasspath debugAndroidTestRuntimeClasspath; do
+                if [[ $(grep -Ec "^${configuration}([[:space:]]|$)" "$log_dir/$label-attempt-$attempt.log" || true) != 1 ]]; then
+                    printf 'FAIL: missing or repeated dependency report: %s\n' "$configuration" >&2
+                    return 1
+                fi
+            done
+        fi
         printf 'PASS: %s\n' "$label"
+        return 0
     else
+        # Retry only initial CI dependency configuration, never a test, lint,
+        # assembly, unresolved dependency report or explicitly offline build.
+        if [[ "$attempt" == 1 && "$label" == compile-dependencies &&
+              "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true &&
+              " ${args[*]} " != *" --offline "* ]] &&
+           grep -Fq 'could not resolve plugin artifact '\''com.android.application:com.android.application.gradle.plugin:' "$log_dir/$label-attempt-$attempt.log"; then
+            printf '%s\n' 'CI_RECOVERY: Android plugin resolution failed; one refresh of the same pinned dependencies.' >&2
+            attempt=2
+            retry_args=(--refresh-dependencies)
+            continue
+        fi
         printf 'FAIL: %s; no build acceptance granted.\n' "$label" >&2
         return 1
     fi
+    done
 }
+printf 'CI_GRADLE_EXPERIMENT configuration_cache=%s offline_after_reports=%s\n' "$cc_mode" "$reuse_mode"
 run toolchain --version
 # Normal and release are build-only checks. Never run instrumentation against
 # the real application ID. Release remains unsigned in this disposable workspace.
@@ -65,11 +188,23 @@ if [[ "$1" == normal || "$1" == release ]]; then
     printf 'Build commands passed for %s variant of com.altamam.app; signing, APK identity and device tests remain separate.\n' "$1"
     exit 0
 fi
+if [[ "$1" == debug && "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true && "${CI_BATCH_DEPENDENCIES:-false}" == true && $# -eq 1 ]]; then
+    printf '%s\n' 'CI_DEPENDENCY_REPORT_MODE: batch'
+    run compile-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" --init-script tests/ci_dependency_reports.gradle :app:ciAcceptanceDependencies
+else
+    printf '%s\n' 'CI_DEPENDENCY_REPORT_MODE: separate'
 run compile-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugCompileClasspath
 run runtime-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugRuntimeClasspath
 run test-compile-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugAndroidTestCompileClasspath
 run test-dependencies -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:dependencies --configuration debugAndroidTestRuntimeClasspath
-run kotlin-compile -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:compileDebugKotlin
-run lint -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:lintDebug
+fi
+# Keep all four dependency checks. Combine compile and lint only for the
+# usual CI debug acceptance; assembly remains a separate success-gated call.
+if [[ "$1" == debug ]]; then
+    run lint -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:compileDebugKotlin :app:lintDebug
+else
+    run kotlin-compile -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:compileDebugKotlin
+    run lint -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:lintDebug
+fi
 run assemble -PacceptanceSandbox=true "-PsqlcipherProbe=$probe" :app:assembleDebug :app:assembleDebugAndroidTest
 printf '%s\n' 'Build commands passed for isolated com.altamam.app.acceptance; inspect dependency reports, APK and actual device tests separately.'
