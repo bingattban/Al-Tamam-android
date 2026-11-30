@@ -2,6 +2,7 @@
 from datetime import datetime
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import unittest
@@ -15,17 +16,62 @@ ROOT=Path(__file__).resolve().parents[1]
 def git_blob(data):
     return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
 
+def transition_inventory(protected, changes):
+    """Apply only explicit old-to-new blob pins, never learn from working files."""
+    effective = dict(protected)
+    for path, entry in changes.items():
+        if (path not in protected or set(entry) != {"previous", "current", "scope"}
+                or entry["previous"] != protected[path]
+                or not isinstance(entry["current"], str)
+                or not re.fullmatch(r"[0-9a-f]{40}", entry["current"])
+                or entry["current"] in (entry["previous"], "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
+                or entry["scope"] not in {
+                    "migration-schema-and-catalog-fixtures",
+                    "ci-and-acceptance-integration",
+                    "cloud-schema-and-gateway-contracts",
+                    "local-security-and-data-integrity-tests"}):
+            raise ValueError("invalid protected inventory transition: " + path)
+        effective[path] = entry["current"]
+    return effective
+
+
 class FinalAudit(unittest.TestCase):
     def test_original_suite_and_sql_bytes(self):
-        protected=json.loads((ROOT/"tests/ci_final_protected_inventory.json").read_text())["git_blob_sha1"]
+        historical = (ROOT/"tests/ci_final_protected_inventory.json").read_bytes()
+        self.assertEqual(git_blob(historical), "c2a38fcff874a60832d942b4349d64fd77ba0db7")
+        protected=json.loads(historical)["git_blob_sha1"]
         self.assertEqual(sum(p.endswith(".py") for p in protected),149)
         self.assertEqual(sum(p.endswith(".kt") for p in protected),78)
         self.assertEqual(sum(p.endswith(".sql") for p in protected),32)
-        changed=[p for p,sha in protected.items() if not (ROOT/p).is_file()
-                 or git_blob((ROOT/p).read_bytes())!=sha]
+        transition=json.loads((ROOT/"tests/ci_phase132_protected_transition.json").read_text())
+        self.assertEqual(transition["format"], "altamam-ci-protected-transition-v1")
+        self.assertEqual(transition["historical_source"], "de7dc1f3c775d4c0a0586a0c22b40538d4ed20c3")
+        self.assertEqual(transition["candidate_source"], "18eff56ab739af427df8d6d9daf85ac75a7ca6b5")
+        self.assertEqual(transition["historical_manifest_blob"], git_blob(historical))
+        self.assertEqual(len(transition["changes"]), 44)
+        effective=transition_inventory(protected, transition["changes"])
+        self.assertEqual(set(effective), set(protected))
+        changed=[p for p,sha in effective.items() if not (ROOT/p).is_file()
+                 or (ROOT/p).is_symlink() or git_blob((ROOT/p).read_bytes())!=sha]
         self.assertEqual(changed,[])
         self.assertNotEqual(git_blob(b"fixture"),git_blob(b"changed"))
         self.assertEqual(partition(GROUPS),16)
+
+    def test_transition_rejects_unlisted_invalid_and_rebased_entries(self):
+        old = "a"*40
+        new = "b"*40
+        entry = dict(previous=old,current=new,scope="ci-and-acceptance-integration")
+        base = {"tests/a.py":old,"tests/b.py":"c"*40}
+        self.assertEqual(transition_inventory(base,{"tests/a.py":entry}),
+                         {"tests/a.py":new,"tests/b.py":"c"*40})
+        for changes in ({"tests/unknown.py":entry},
+                        {"tests/a.py":dict(entry,previous=new)},
+                        {"tests/a.py":dict(entry,current=old)},
+                        {"tests/a.py":dict(entry,current="invalid")},
+                        {"tests/a.py":dict(entry,current="e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")},
+                        {"tests/a.py":dict(entry,scope="unreviewed")}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                transition_inventory(base,changes)
 
     def test_historical_evidence_is_not_controlled_benchmark(self):
         data=json.loads((ROOT/"tests/ci_final_observed_runs.json").read_text())

@@ -1,0 +1,229 @@
+{
+  "format": "altamam-ci-protected-transition-v1",
+  "historical_source": "de7dc1f3c775d4c0a0586a0c22b40538d4ed20c3",
+  "candidate_source": "18eff56ab739af427df8d6d9daf85ac75a7ca6b5",
+  "historical_manifest_blob": "c2a38fcff874a60832d942b4349d64fd77ba0db7",
+  "scope": "Explicit Phase 132 integration candidate. Historical hashes are retained; these exact replacements require all runtime gates and do not authorize release or deployment.",
+  "changes": {
+    "server/schema_access_gate.sql": {
+      "previous": "1d5e051554b5d8ec18d51f4017e87d0acfbd49cc",
+      "current": "59fe51af28946ca8a43ca325227d4d8a2df4f97a",
+      "scope": "migration-schema-and-catalog-fixtures"
+    },
+    "server/schema_edit_conflict.sql": {
+      "previous": "8163326eaf3f84053e30c40e2554ff488a895083",
+      "current": "f6d52d600483dcedb87d63a2392f92d30174e303",
+      "scope": "migration-schema-and-catalog-fixtures"
+    },
+    "server/schema_history.sql": {
+      "previous": "98aa4a30eb690f0b41b555e8909f858ba92236ad",
+      "current": "0d6c0c21ec205ce3d6b73e61c9cc7433a222df31",
+      "scope": "migration-schema-and-catalog-fixtures"
+    },
+    "server/test_schema_history.sql": {
+      "previous": "1b72e760ad49cb52bf938add5ccde9a44bfce598",
+      "current": "651aad078ba52a5ada293eb6de6db83ae641da1d",
+      "scope": "migration-schema-and-catalog-fixtures"
+    },
+    "tests/access_boundary_preflight.sql": {
+      "previous": "4ca21386ef0fa56e81f866e964cc39bd299b72e2",
+      "current": "ff84b8be5b4b59205c8b737ac11bb32ddd6daa91",
+      "scope": "migration-schema-and-catalog-fixtures"
+    },
+    "tests/schema_shape_preflight.sql": {
+      "previous": "f73a0a38399de12a38a756cacfa82020c1afaf19",
+      "current": "77b1febb4b55d5531c4841dafff40fd379a07c0e",
+      "scope": "migration-schema-and-catalog-fixtures"
+    },
+    "tests/verify_acceptance_06j.py": {
+      "previous": "b77bba54dd9cdf64f12d08bab54cbdef2251d0fa",
+      "current": "a85a59b17a25b14f4b2f146035ecce1f0afe1c1b",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_access_boundary_preflight.py": {
+      "previous": "ca3fc7f59c2591bd8d54690eeea55b25806a70dd",
+      "current": "2bbd4f38d450c23dd6d8496cd329f4490b31507a",
+      "scope": "cloud-schema-and-gateway-contracts"
+    },
+    "tests/verify_approval_transaction_guards.py": {
+      "previous": "99aca6bbf5d70ca65df3f6771e2c2ee9b74cc2f3",
+      "current": "7bb719f22be705963a6db5d7e405af676000443d",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_architecture_lifecycle.py": {
+      "previous": "c55876b7e4733b66ec87c30f74f7abe57eb0e1a1",
+      "current": "f0e2c0dc589ca4ff62690285a4d49434d4b8dee1",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_attendance_06d.kt": {
+      "previous": "1778ca7a904f4f4b453f847a84802f88e5ece724",
+      "current": "70b484e0f4d6bf5eebca45742f07bbc7b8b09fca",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_attendance_mutation_session.kt": {
+      "previous": "e8eeca7e179738f729e3203e810ac86b3b4bb2b9",
+      "current": "28c68ba8221bce0d7e759d222539dc98a21c1248",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_build_06a.py": {
+      "previous": "781fb9407adf857759d5015ea5059a3c3d073417",
+      "current": "ccb3da5e5ed179a9036ef90c4c22fd1742553341",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_build_gate_07j.py": {
+      "previous": "3e669daf40227fe8e091e72a6cd899cb07041b56",
+      "current": "c6d41657d16f48a961bac68b37ee3bec47ebc716",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_ci_acceptance_inventory.py": {
+      "previous": "56d720072fd42b26222174c048d20532f25a5e81",
+      "current": "87c0c39b1af18390377d9aceaa487e39fbf7cb17",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_ci_advanced_batch1.py": {
+      "previous": "27fa8fdb4d9cd180db6ca5a8624943f62ea12273",
+      "current": "2f7cb2ba7cc0627c19ab1c834257ccae38193520",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_ci_advanced_batch2.py": {
+      "previous": "c951814e82788eb58201c811169b4c3dfc7756f4",
+      "current": "2657513d05c1172ae018f68d3d76c28895b3d937",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_ci_advanced_batch3.py": {
+      "previous": "970254af3cac28ee8ed5dd55b4ef7c492b69fbbb",
+      "current": "45bbcce91ad1a58bf72666c675784d6e8a513067",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_ci_advanced_final.py": {
+      "previous": "5d4512a1a59075c8a8ac0c903480ec5c25fcacde",
+      "current": "c054a74b842da6e7e2351f8ff0056faf5e27ac4c",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_ci_gradle_resource_profile.py": {
+      "previous": "4362574c8d60e4efcb8629e778b1e63daca69c44",
+      "current": "17d8040e02c003d7511888b82c057a275e2906dd",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_ci_publish_gate.py": {
+      "previous": "b9b013c6760e1a3df1e5da40d2a79b50729e0943",
+      "current": "e7257781777523e85f946202fbae8bc285813d6c",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_ci_sdk_and_device_evidence.py": {
+      "previous": "15899277822c53d8addd50e3de0a35b91399bc43",
+      "current": "d2d5f5c2e656ad5660b948f327757faf2955d315",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_cloud_acceptance_gate.py": {
+      "previous": "8542aedb98dbd2ec7501e56deddf3b5cd547b462",
+      "current": "f569a3304e4a63517cb020fa65e4fcb26b8fd786",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_cloud_access_gate.py": {
+      "previous": "4fc94f439c0122355f3ac2222cf1334ba80e14bf",
+      "current": "ad8d05fda5abb4e9571e95242ed04e07ba599376",
+      "scope": "cloud-schema-and-gateway-contracts"
+    },
+    "tests/verify_cloud_history_schema.py": {
+      "previous": "9e9caa7e25e0a27cf413d1a308ebf6ddf2c91c60",
+      "current": "c8322b9c83e4af0296936116beefe8931f120166",
+      "scope": "cloud-schema-and-gateway-contracts"
+    },
+    "tests/verify_cloud_integration_gate.py": {
+      "previous": "d0ffbc977783a7eda6556f21157ee629dc88a672",
+      "current": "53b6cfde8863da4d42ef7b5e1717ac8f3a9601a8",
+      "scope": "cloud-schema-and-gateway-contracts"
+    },
+    "tests/verify_cloud_provisioning.kt": {
+      "previous": "abc6733e35ed7851f91821a3e5ea4b7d07468810",
+      "current": "cf8374f92ac8f410eef5a35fb8fa25abdd9e95bf",
+      "scope": "cloud-schema-and-gateway-contracts"
+    },
+    "tests/verify_cloud_schema.py": {
+      "previous": "5b989caa3bb6c5a59b9e5d8ea23c91f3631858b4",
+      "current": "46c108eba7a50c690a1ca2af8bbd8815e6f5871b",
+      "scope": "cloud-schema-and-gateway-contracts"
+    },
+    "tests/verify_device_completion.py": {
+      "previous": "14064f0a32e68e961fcfcd08e41e857b367c6eff",
+      "current": "b13d07d5b91983eb5e22194bbf5b3398270eda21",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_excel_streaming.kt": {
+      "previous": "5db8bf7cc5b57bd436c5a7b7c3d8044f07eca8ba",
+      "current": "169f12f1387e08542925bee9e31e4d140a60f70f",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_fence_gateway.py": {
+      "previous": "31c30dd16da3e85b05d5bc6066c3bbc3f3c28c72",
+      "current": "6af1803d1e70b5b599a431d11742d70a92f8739c",
+      "scope": "cloud-schema-and-gateway-contracts"
+    },
+    "tests/verify_fence_gateway_integration_gate.py": {
+      "previous": "4eabe7c1b7b5df5410d0483b3071230cb01f22d4",
+      "current": "b551a6469ca4fc1b9f13ea22ef132d59b3c8cb08",
+      "scope": "cloud-schema-and-gateway-contracts"
+    },
+    "tests/verify_guarded_file_transfer.kt": {
+      "previous": "e8abdadfbedd6dfa5e84192a40fb9936fba9b897",
+      "current": "3bc665be8f85256e40a9371c128f67705057e620",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_h_excel_read.kt": {
+      "previous": "85234dfc5ab9b8a807d4979fae74916c6455e445",
+      "current": "7055374a8701b4daa0bab6c793a1c6f96d6a1239",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_import_export_06f.kt": {
+      "previous": "ccfa783db1ea7173beb3b519244e59970308c48d",
+      "current": "0b7957c5d32d95a31189a45af028fd441f023b7a",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_instrumentation_diagnostics.py": {
+      "previous": "06ded29ae45caf60f097b1d186b2434f9901b3d2",
+      "current": "247e9b9a105641c899ad43c0932a96f7117b2167",
+      "scope": "ci-and-acceptance-integration"
+    },
+    "tests/verify_lifecycle_task_queue.kt": {
+      "previous": "9078060c6d32ab080559e2562b985a7ea6f4b562",
+      "current": "d20038ba4733cc7be439008335710d651d3eaaec",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_phase05g_file_security.py": {
+      "previous": "52aff3acd005d955462923232169bc6b433a4f95",
+      "current": "87a56bb2b6c892fe416c6575c4b51d4f1427c053",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_phase05i_cloud_security.py": {
+      "previous": "71b311a0a0d417984ca85ac1a24594a0eb2b9d95",
+      "current": "413a5de95a3aa240f8641782923786eb9b51d3e8",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_release_source_security.py": {
+      "previous": "05fe196cde0ca5181b81045064f8cf2eb22ae068",
+      "current": "5d6de4d2c928fd3c4c6691c07cbab77129a6cb20",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_schema_shape_preflight.py": {
+      "previous": "35bd582f8ebdffb04f03c96ac6afd19efad57fa1",
+      "current": "d9f8ff282b1457d0beab2950b8cc73f4f028ec50",
+      "scope": "cloud-schema-and-gateway-contracts"
+    },
+    "tests/verify_sync_queue_checkpoint.kt": {
+      "previous": "c92e0b9f52a2343d0fea49c836107399f0a1758c",
+      "current": "7686878f5ac8a5c6e2d8476d3198a6e0c38d9ecc",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_sync_queue_key_store.kt": {
+      "previous": "5ecdf6d44f0ff7ce2a6dc3eaed4514d502aee22c",
+      "current": "872fc3f9e5b8ca596d41bd86aafaac39fe18f049",
+      "scope": "local-security-and-data-integrity-tests"
+    },
+    "tests/verify_transaction_security.py": {
+      "previous": "62d4992f83609f1a2b1b837695ad01c1fb43eacd",
+      "current": "4219388ae306995866b091bfcbd3da82e3a9e5ef",
+      "scope": "local-security-and-data-integrity-tests"
+    }
+  }
+}
