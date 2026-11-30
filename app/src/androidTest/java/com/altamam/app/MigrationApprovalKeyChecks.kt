@@ -47,6 +47,18 @@ internal object MigrationApprovalKeyChecks {
             K(context).requireApprovedPlan(scope,plan()){}
             reject { factory.initializePlan(scope,p){} }
             reject { factory.requireApprovedPlan(scope,plan(id=UUID(9,10))){} }
+            // Real Android filesystem: incomplete encrypted publication cannot be
+            // accepted or replaced. Restore the synthetic bytes only for the next probe.
+            val record = folder.resolve("migration-approval.v1")
+            val original = record.readBytes()
+            check(original.size == 65)
+            val incomplete = original.copyOf(64)
+            record.writeBytes(incomplete)
+            reject { K(context).requireApprovedPlan(scope,p){} }
+            reject { K(context).initializePlan(scope,p){} }
+            check(record.readBytes().contentEquals(incomplete))
+            record.writeBytes(original)
+            K(context).requireApprovedPlan(scope,p){}
             keys().deleteEntry(K.ALIAS) // simulate loss in isolated test only
             reject { K(context).requireApprovedPlan(scope,p){} }
             reject { K(context).initializePlan(scope,p){} }

@@ -33,6 +33,36 @@ fun main(args: Array<String>) {
         check(values["AH2"]=="…" && values["AH1"]=="29")
         check((doc.getElementsByTagName("sheetView").item(0) as org.w3c.dom.Element).getAttribute("rightToLeft")=="1")
     }
+    // A filtered one-person workbook has its first data row at 2, not 3.
+    // A two-person workbook places the second employee at 3 and metadata at 4.
+    val other = row.copy(employeeId = "DEMO-SECOND", employeeCode = "0099")
+    for (fixture in listOf(listOf(row), listOf(other, row))) {
+        val output = ByteArrayOutputStream()
+        ExcelHelper.exportMonthlyRosterToXlsx(output, YearMonth.of(2028,2), fixture, "DEMO", checkAccess = {})
+        ZipInputStream(ByteArrayInputStream(output.toByteArray())).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null && entry.name != "xl/worksheets/sheet1.xml") entry = zip.nextEntry
+            check(entry != null)
+            val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(ByteArrayInputStream(zip.readBytes()))
+            val cells = doc.getElementsByTagName("c")
+            val values = (0 until cells.length).associate { i ->
+                val e = cells.item(i) as org.w3c.dom.Element
+                e.getAttribute("r") to e.textContent
+            }
+            for ((index, employee) in fixture.withIndex()) {
+                val r = index + 2
+                check(values["B$r"] == employee.employeeCode)
+                check(values["G1"] == "2")
+                check(values["G$r"] == employee.daySymbol(2))
+            }
+            val expectedRow = fixture.indexOfFirst { it.employeeId == row.employeeId } + 2
+            check(values["B$expectedRow"] == row.employeeCode)
+            check(values["G$expectedRow"] == present.symbol)
+            check(values["B${fixture.size + 2}"] == null)
+            check(values["A${fixture.size + 2}"]?.contains("كشف التمام الشهري") == true)
+        }
+    }
+    println("PASS T20/T22 filtered workbook employee row, day column and metadata separation")
     println("PASS T22/T29 actual XLSX XML, RTL, Arabic and leap month")
     val bad=runCatching { ExcelHelper.readXlsxRows(ByteArrayInputStream(byteArrayOf(1,2,3))) }.exceptionOrNull()
     check(bad is IllegalArgumentException && bad.message!!.contains("Excel")); println("PASS T30 malformed workbook Arabic error")

@@ -18,7 +18,13 @@ object RepositoryAttendanceChecks {
         try { action() } catch (_: DomainException) { return }
         error("Expected rejection")
     }
-    fun run(context: Context) {
+    fun run(context: Context, onTiming: (String, Long) -> Unit = { _, _ -> }) {
+        var sectionStart = android.os.SystemClock.elapsedRealtime()
+        fun completedSection(name: String) {
+            val end = android.os.SystemClock.elapsedRealtime()
+            onTiming(name, end - sectionStart)
+            sectionStart = android.os.SystemClock.elapsedRealtime()
+        }
         val tag = "DEMO-attendance-${UUID.randomUUID()}"
         val name = "$tag.db"
         val password = "Demo-${UUID.randomUUID()}"
@@ -66,6 +72,7 @@ object RepositoryAttendanceChecks {
                 denied { repo.previewPastCorrectionImpact(a.id, day(10), day(10), absent, "DEMO") }
                 val monthly = repo.getMonthlyRoster(YearMonth.from(today), searchQuery = b.employeeCode).single()
                 check(monthly.dayStatuses[today.dayOfMonth]?.id == pending)
+                completedSection("daily-rollover-correction")
                 // Page results must match full historical projection, including shift filtering.
                 for (month in listOf(YearMonth.from(today), YearMonth.from(today.minusDays(5))).distinct()) {
                     for (filter in listOf(null, shift.id, next.id)) {
@@ -82,6 +89,7 @@ object RepositoryAttendanceChecks {
                         }
                     }
                 }
+                completedSection("monthly-pagination")
                 val rows = listOf(2 to listOf("1", "DEMO-EX-DUP", "جندي", "اسم رباعي فرد تجريبي", shift.name),
                     3 to listOf("2", "DEMO-EX-DUP", "جندي", "اسم رباعي فرد آخر", shift.name),
                     4 to listOf("3", "DEMO-EX-OK", "جندي", "اسم رباعي فرد جديد", "شفت مجهول"))
@@ -181,6 +189,7 @@ object RepositoryAttendanceChecks {
                 check(standaloneDays.first().statusId == leave && standaloneDays.first().grantId == null)
                 check(standaloneDays.drop(1).all { it.statusId == pending && it.pendingOriginType == "leave" })
 
+                completedSection("reports-import-exceptions")
                 // PHASE 10: real encrypted backup, preflight, forbidden role, rollback and recovery.
                 val admin = repo.createUser("demobackupadmin", UserRole.ADMIN, "DEMO backup admin", null, password, password)
                 val backupSupervisor = repo.createUser("demobackupsup", UserRole.SUPERVISOR, "DEMO backup supervisor", c.id, password, password)
@@ -198,7 +207,11 @@ object RepositoryAttendanceChecks {
                 check(runCatching { repo.verifyBackup(tampered, passphrase) }.isFailure)
                 check(runCatching { repo.verifyBackup(backup, "DEMO-wrong-passphrase") }.isFailure)
                 // Authenticated, checksum-correct but relationally invalid backup must also fail.
-                val malformed = JSONObject(SecurityUtils.decryptBackup(backup, passphrase))
+                // Only reuse the immutable plaintext of this exact synthetic backup for
+                // fixture construction. Each mutated envelope is a fresh JSON object.
+                // All real verify/restore calls and independent recovery checks remain.
+                val fixturePlaintext = SecurityUtils.decryptBackup(backup, passphrase)
+                val malformed = JSONObject(fixturePlaintext)
                 val payload = malformed.getJSONObject("payload")
                 payload.getJSONArray("daily_attendance").getJSONObject(0).put("status_id", "DEMO-missing-status")
                 malformed.put("sha256", SecurityUtils.sha256Hex(payload.toString().toByteArray(Charsets.UTF_8)))
@@ -209,7 +222,7 @@ object RepositoryAttendanceChecks {
                 check(rows("audit_logs") == beforeVerify)
                 // Authenticated backup with valid reference IDs but an invalid calendar date:
                 // it must fail during isolated SQLite validation, not during live replacement.
-                val badDateEnvelope = JSONObject(SecurityUtils.decryptBackup(backup, passphrase))
+                val badDateEnvelope = JSONObject(fixturePlaintext)
                 val badDatePayload = badDateEnvelope.getJSONObject("payload")
                 badDatePayload.getJSONArray("daily_attendance").getJSONObject(0).put("attendance_date", "2026-02-30")
                 badDateEnvelope.put("sha256", SecurityUtils.sha256Hex(badDatePayload.toString().toByteArray(Charsets.UTF_8)))
@@ -218,6 +231,7 @@ object RepositoryAttendanceChecks {
                 denied { repo.restoreEncryptedBackup(badDate, passphrase, password) }
                 for ((table, expected) in before) check(rows(table) == expected)
                 check(rows("audit_logs") == beforeVerify)
+                completedSection("invalid-backup-fixtures")
                 repo.logout()
                 repo.login(admin.username, password)
                 denied { repo.previewPastCorrectionImpact(legacy.id, closed, closed, present, "DEMO reason", true) }
@@ -229,7 +243,7 @@ object RepositoryAttendanceChecks {
                 check(rows("shifts") != before.getValue("shifts"))
                 val originalUsers = rows("users")
                 val originalMeta = rows("system_meta").filter { it.first() != "last_rollover_date" }.toSet()
-                val changedEnvelope = JSONObject(SecurityUtils.decryptBackup(backup, passphrase))
+                val changedEnvelope = JSONObject(fixturePlaintext)
                 val changedPayload = changedEnvelope.getJSONObject("payload")
                 val changedUsers = changedPayload.getJSONArray("users")
                 for (i in 0 until changedUsers.length()) {
@@ -267,7 +281,7 @@ object RepositoryAttendanceChecks {
                 denied { repo.restoreEncryptedBackup(backup, passphrase, "wrong-password") }
                 check(rows("shifts") == changed)
                 val shortPassphrase = "old123"
-                val oldWeakBackup = SecurityUtils.encryptBackup(SecurityUtils.decryptBackup(backup, passphrase), shortPassphrase)
+                val oldWeakBackup = SecurityUtils.encryptBackup(fixturePlaintext, shortPassphrase)
                 check(repo.verifyBackup(oldWeakBackup, shortPassphrase).contains("لم تُستعد بعد"))
                 denied { repo.restoreEncryptedBackup(oldWeakBackup, shortPassphrase, password, "short") }
                 check(rows("shifts") == changed)
@@ -294,6 +308,7 @@ object RepositoryAttendanceChecks {
                 check(period.recordedDays == detail.size && detail.count { it.second.isSmartPending } == 3)
                 val filteredMonth = repo.getMonthlyRoster(YearMonth.from(today), employeeIdFilter = b.id).single()
                 check(filteredMonth == repo.getMonthlyRoster(YearMonth.from(today)).single { it.employeeId == b.id })
+                completedSection("authorization-restore-recovery")
                 // Phase 01E: root deletion is reauthenticated and survives repeated older restores.
                 val deleted = repo.listAuditLogs().first { it.actionName == "إضافة شفت" }
                 val backupAudit = JSONObject(SecurityUtils.decryptBackup(backup, passphrase))
@@ -327,6 +342,7 @@ object RepositoryAttendanceChecks {
                 repo.restoreEncryptedBackup(backup, passphrase, password)
                 repo.login("superadmin", password)
                 assertNotResurrected()
+                completedSection("audit-delete-restore")
                 // T04/T22: frozen future leave evidence survives removal but does not become eligible attendance.
                 val currentC = repo.listActiveEmployees().single { it.id == c.id }
                 repo.removeEmployeesFromForce(listOf(c.id), mapOf(c.id to currentC.version))
@@ -351,6 +367,7 @@ object RepositoryAttendanceChecks {
                 check(repo.approveDailyStatus(allBulkIds, present, day(0), day(0), "DEMO bulk", expectedPreviewSignature = freshBulk.signature, fullShiftId = bulkShift.id) == 3)
                 check(allBulkIds.all { id -> repo.getEmployeeAttendanceInRange(id, day(0), day(0)).single().first.statusId == present })
                 db.rawQuery("PRAGMA foreign_key_check", null).use { check(!it.moveToFirst()) }
+                completedSection("membership-bulk-integrity")
             }
         } finally {
             context.deleteDatabase(name)

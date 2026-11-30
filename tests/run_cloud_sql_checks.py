@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'server'))
 from schema_setup_plan import SUFFIXES, verify_plan
 BINARIES = ('initdb', 'pg_ctl', 'psql')
+# Phase 132: exact reviewed access-boundary policy inventory, not a learned count.
+EXPECTED_POLICY_COUNT = 34
 # Minimal Auth compatibility shim; this is NOT a full Supabase Auth instance.
 BOOTSTRAP = """
 create role anon nologin;
@@ -241,14 +243,14 @@ def policy_fingerprint(sql):
     result = sql('-qAt', '-f', ROOT / 'tests' / 'policy_predicate_fingerprint.sql',
                  capture_output=True, text=True)
     value = result.stdout.strip()
-    if not re.fullmatch(r'17\|[0-9a-f]{32}', value):
+    if not re.fullmatch(rf'{EXPECTED_POLICY_COUNT}\|[0-9a-f]{{32}}', value):
         raise RuntimeError('Unexpected policy predicate fingerprint output')
     return value
 
 
 def check_policy_predicates(sql, expected, schema_dir=ROOT / 'server'):
     """Check against the snapshot taken immediately after trusted source installation."""
-    if not re.fullmatch(r'17\|[0-9a-f]{32}', expected):
+    if not re.fullmatch(rf'{EXPECTED_POLICY_COUNT}\|[0-9a-f]{{32}}', expected):
         raise RuntimeError('Invalid trusted policy predicate fingerprint')
     def check(reject=False):
         if (policy_fingerprint(sql) != expected) != reject:
@@ -382,10 +384,14 @@ def run_checks(with_gateway=False):
         socket.mkdir(mode=0o700)
         def run(name, *args, **kwargs):
             return subprocess.run([binaries[name], *map(str, args)], env=env, check=True, **kwargs)
+        setup_start = time.monotonic()
         run('initdb', '-D', data, '--auth=trust', '--username=altamam_test', '--encoding=UTF8', '--no-locale', timeout=90)
+        print(f'CI_TIMING postgres-initdb {time.monotonic()-setup_start:.3f} seconds', flush=True)
         try:
+            start = time.monotonic()
             run('pg_ctl', '-D', data, '-l', root / 'postgres.log', '-o',
                 f"-h '' -k {socket} -p 55439", '-w', '-t', '30', 'start', timeout=45)
+            print(f'CI_TIMING postgres-start {time.monotonic()-start:.3f} seconds', flush=True)
             def sql(*args, **kwargs):
                 return run('psql', '-X', '-w', '-h', socket, '-p', '55439', '-U', 'altamam_test',
                     '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', *args, timeout=180, **kwargs)

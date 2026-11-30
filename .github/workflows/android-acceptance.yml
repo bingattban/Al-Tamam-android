@@ -1,9 +1,52 @@
 name: Al-Tamam Integration and Test APK
 on:
   push:
-    branches: [main, 'test-phase*']
+    # PRs validate the proposed merge; pushes validate main after merge.
+    # Standalone development branches can use workflow_dispatch.
+    branches: [main]
   pull_request:
+  workflow_call:
+    inputs:
+      full_benchmark:
+        description: Dedicated full acceptance measurement only
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      cold_cache:
+        description: Disable Gradle cache for comparison
+        type: boolean
+        default: false
+      gradle_profile:
+        description: CI Gradle resource profile (baseline for comparison)
+        type: choice
+        options: [auto, baseline]
+        default: auto
+        # balanced is a separate manual candidate so the existing profile input stays compatible.
+      balanced_workers:
+        description: Compare three Gradle workers on a sufficiently resourced runner
+        type: boolean
+        default: false
+      strict_configuration_cache:
+        description: Experiment with strict local configuration cache for lint and assembly
+        type: boolean
+        default: false
+      offline_after_reports:
+        description: Experiment with cached dependencies after all online dependency checks
+        type: boolean
+        default: false
+      cold_sdk:
+        description: Bypass emulator package cache and refresh SDK packages
+        type: boolean
+        default: false
+      prefer_cached_sdk:
+        description: Compare original emulator cache restore path even if validated packages are preinstalled
+        type: boolean
+        default: false
+      separate_dependency_reports:
+        description: Run four separate Gradle dependency report commands for comparison
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -20,27 +63,177 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           java -version
           kotlinc -version
-          bash tests/run_f_phase_checks.sh
+          TIMEFORMAT='CI_TIMING host-total %3R seconds'
+          time python3 tests/ci_observe.py core bash tests/run_f_phase_checks.sh
   postgres-acceptance:
     uses: ./.github/workflows/cloud-acceptance.yml
-  android-test-apk:
+  android-build:
     needs: [android-core, postgres-acceptance]
-    if: ${{ success() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Android build, lint and isolated instrumentation
+      - name: Verify source package before expensive Android build
+        run: PYTHONPATH=tests python3 -m unittest verify_acceptance_06j.AcceptanceIsolation.test_source_package_has_one_cumulative_history_and_no_phase_documents -v
+      - name: Restore Gradle dependencies and wrapper
+        uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-disabled: ${{ inputs.cold_cache == true }}
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
+      - name: Build one verified acceptance pair without emulator contention
+        env:
+          CI_BATCH_DEPENDENCIES: ${{ inputs.separate_dependency_reports != true }}
+          CI_GRADLE_PROFILE: ${{ inputs.balanced_workers == true && 'balanced' || inputs.gradle_profile || 'auto' }}
+          CI_GRADLE_CONFIGURATION_CACHE: ${{ inputs.strict_configuration_cache == true }}
+          CI_GRADLE_OFFLINE_AFTER_REPORTS: ${{ inputs.offline_after_reports == true }}
+          CI_REFRESH_ANDROID_SDK: ${{ inputs.cold_sdk == true }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          bash tests/run_android_ci.sh
+          python3 tests/ci_observe.py build bash tests/build_ci_apk_pair.sh
+      - name: Transfer unaccepted build inputs for current attempt only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: altamam-input-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/altamam-build-input/
+          compression-level: 0 # APK files are already ZIP-compressed
+          if-no-files-found: error
+          retention-days: 1
+  android-device:
+    name: android-device / ${{ matrix.partition }}
+    needs: android-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [attendance, repository, foundation]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Download current-attempt build pair
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: altamam-input-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/altamam-build-input
+      - name: Identify emulator cache scope
+        id: sdk-scope
+        run: |
+          test -n "$ANDROID_HOME"
+          test -d "$ANDROID_HOME"
+          printf 'root=%s\n' "$ANDROID_HOME" >> "$GITHUB_OUTPUT"
+          printf 'image=%s\n' "${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+          bash tests/ci_sdk_cache_preflight.sh >> "$GITHUB_OUTPUT"
+      - name: Restore immutable emulator packages
+        id: sdk-cache
+        if: ${{ inputs.cold_sdk != true && steps.sdk-scope.outputs.image != 'unknown' && (steps.sdk-scope.outputs.preinstalled != 'true' || inputs.prefer_cached_sdk == true) }}
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ steps.sdk-scope.outputs.root }}/emulator
+            ${{ steps.sdk-scope.outputs.root }}/system-images/android-35/google_apis/x86_64
+          key: altamam-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk-scope.outputs.image }}-${{ hashFiles('tests/prepare_android_sdk.sh') }}
+      - name: Run isolated device partition against exact build pair
+        env:
+          CI_PREBUILT_DIR: ${{ runner.temp }}/altamam-build-input
+          CI_DEVICE_PARTITION: ${{ matrix.partition }}
+          CI_REFRESH_ANDROID_SDK: ${{ inputs.cold_sdk == true }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          python3 tests/ci_observe.py "device-${CI_DEVICE_PARTITION}" bash tests/run_android_ci.sh
+      - name: Transfer verified partition evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: altamam-shard-${{ github.run_attempt }}-${{ matrix.partition }}
+          path: ${{ runner.temp }}/altamam-shard-evidence/
+          if-no-files-found: error
+          retention-days: 1
+  android-test-apk:
+    needs: android-build
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Download current-attempt build pair
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: altamam-input-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/altamam-build-input
+      - name: Identify emulator cache scope
+        if: ${{ github.event_name != 'pull_request' }}
+        id: sdk-scope
+        run: |
+          test -n "$ANDROID_HOME"
+          test -d "$ANDROID_HOME"
+          printf 'root=%s\n' "$ANDROID_HOME" >> "$GITHUB_OUTPUT"
+          printf 'image=%s\n' "${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+          bash tests/ci_sdk_cache_preflight.sh >> "$GITHUB_OUTPUT"
+      - name: Restore immutable emulator packages
+        id: sdk-cache
+        if: ${{ github.event_name != 'pull_request' && inputs.cold_sdk != true && steps.sdk-scope.outputs.image != 'unknown' && (steps.sdk-scope.outputs.preinstalled != 'true' || inputs.prefer_cached_sdk == true) }}
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ steps.sdk-scope.outputs.root }}/emulator
+            ${{ steps.sdk-scope.outputs.root }}/system-images/android-35/google_apis/x86_64
+          key: altamam-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk-scope.outputs.image }}-${{ hashFiles('tests/prepare_android_sdk.sh') }}
+      - name: Android build, lint and isolated instrumentation
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          CI_PREBUILT_DIR: ${{ runner.temp }}/altamam-build-input
+          CI_GRADLE_PROFILE: ${{ inputs.gradle_profile || 'auto' }}
+          CI_REFRESH_ANDROID_SDK: ${{ inputs.cold_sdk == true }}
+        run: |
+          set -o pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          TIMEFORMAT='CI_TIMING android-total %3R seconds'
+          { time python3 tests/ci_observe.py device-full bash tests/run_android_ci.sh; } 2>&1 | tee "$RUNNER_TEMP/altamam-ci-timing.log"
+      - name: Record comparable acceptance timing
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          CI_GRADLE_PROFILE: ${{ inputs.balanced_workers == true && 'balanced' || inputs.gradle_profile || 'auto' }}
+          CI_TIMING_EXECUTION_MODE: prebuilt-device
+          CI_COLD_GRADLE: ${{ inputs.cold_cache == true }}
+          CI_COLD_SDK: ${{ inputs.cold_sdk == true }}
+          CI_SDK_CACHE_HIT: ${{ steps.sdk-cache.outputs.cache-hit }}
+          CI_SDK_PACKAGE_ORIGIN: ${{ inputs.cold_sdk == true && 'forced-refresh' || steps.sdk-scope.outputs.preinstalled == 'true' && inputs.prefer_cached_sdk != true && 'preinstalled-verified' || steps.sdk-cache.outputs.cache-hit == 'true' && 'cache-restored' || 'validated-or-installed' }}
+        run: python3 tests/ci_timing_report.py "$RUNNER_TEMP/altamam-ci-timing.log"
+
+      - name: Require both sibling acceptance jobs in the current attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_FULL_BENCHMARK: ${{ inputs.full_benchmark == true }}
+        run: python3 tests/wait_ci_gates.py --parallel
+      - name: Download current-attempt device evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: altamam-shard-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/altamam-shard-results
+          merge-multiple: false
+      - name: Verify all independent device evidence before publication
+        run: |
+          python3 tests/ci_parallel_evidence.py aggregate "$RUNNER_TEMP/altamam-build-input" "$RUNNER_TEMP/altamam-shard-results"
+      - name: Prepare tested APK from verified PR evidence
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          python3 tests/ci_parallel_evidence.py prepare-pr "$RUNNER_TEMP/altamam-build-input" "$RUNNER_TEMP/altamam-shard-results" "$RUNNER_TEMP/altamam-test-artifact"
       - name: Build and review unsigned local Release
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
+          bash tests/prepare_android_sdk.sh --build-only
           bash tests/run_android_release_review.sh
       - name: Verify exact tested APK and checksum
         run: |
@@ -48,10 +241,24 @@ jobs:
           sha256sum -c SHA256SUMS.txt
           test -s Al-Tamam-V8-acceptance-debug.apk
           test "$(cat SOURCE_COMMIT.txt)" = "$GITHUB_SHA"
+          cmp "$RUNNER_TEMP/altamam-build-input/app.apk" Al-Tamam-V8-acceptance-debug.apk
+      - name: Record aggregate device timing and coverage
+        run: python3 tests/ci_parallel_evidence.py summarize "$RUNNER_TEMP/altamam-build-input" "$RUNNER_TEMP/altamam-shard-results"
       - name: Publish test APK only after all gates succeed
+        if: ${{ success() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Al-Tamam-Android-test-APK
           path: ${{ runner.temp }}/altamam-test-artifact/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
+      - name: Save verified emulator packages from main only
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.cold_sdk != true && steps.sdk-scope.outputs.image != 'unknown' && steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-scope.outputs.preinstalled != 'true' }}
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ steps.sdk-scope.outputs.root }}/emulator
+            ${{ steps.sdk-scope.outputs.root }}/system-images/android-35/google_apis/x86_64
+          key: altamam-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk-scope.outputs.image }}-${{ hashFiles('tests/prepare_android_sdk.sh') }}
+
