@@ -1,0 +1,359 @@
+{
+  "schema": 1,
+  "source": "725049610067f6bbfee559e308aadb5070d833c4",
+  "scope": "Verified GitHub job timestamps and selected successful log measurements. Same source, matching runner image, SDK versions and observed shared cache hits; CPU models and exact Gradle-home contents not controlled. Concurrent runs competed for runner availability. Not a controlled before/after speedup.",
+  "runs": [
+    {
+      "run": 46326668107,
+      "source": "725049610067f6bbfee559e308aadb5070d833c4",
+      "attempt": 1,
+      "event": "push",
+      "conclusion": "success",
+      "tested_apk": true,
+      "started_at": "2026-11-30T00:03:59Z",
+      "completed_at": "2026-11-30T00:14:41Z",
+      "elapsed_seconds": 642,
+      "full_start_after_build_seconds": 201,
+      "max_device_start_after_build_seconds": 225,
+      "coverage": {
+        "python_host": 941,
+        "python_cloud": 941,
+        "kotlin": 78,
+        "device": 15,
+        "sql_schema": 11,
+        "sql_fixtures": 11,
+        "gateway_pass": true
+      },
+      "runner": {
+        "image": "20261122.23.1",
+        "os": "Linux",
+        "arch": "X64",
+        "logical_cpus": 4
+      },
+      "profile": "tuned",
+      "requested_profile": "auto",
+      "configuration_cache": false,
+      "offline_after_reports": false,
+      "dependency_report_mode": "batch",
+      "sdk_cache_hit": true,
+      "shared_dependency_cache_hit": true,
+      "wrapper_cache_hit": true,
+      "sdk_versions": [
+        "platforms/android-36=2",
+        "build-tools/36.0.0=36.0.0",
+        "platform-tools=37.0.3",
+        "emulator=37.3.10",
+        "system-images/android-35/google_apis/x86_64=9"
+      ],
+      "apk_sha256": "b97f0373deefda4c57ba7b47dec1e0357083040ad0b6df0601bc75df0980a32e",
+      "timings_seconds": {
+        "build": 144.526,
+        "full_device": 230.993,
+        "lint": 106.286,
+        "instrumentation": 188.113,
+        "emulator_boot": 30.855,
+        "gate_wait": 10.879
+      },
+      "jobs": [
+        {
+          "job": 141546942641,
+          "role": "core",
+          "started_at": "2026-11-30T00:04:02Z",
+          "completed_at": "2026-11-30T00:07:23Z",
+          "conclusion": "success",
+          "command_seconds": 186.315,
+          "runner_memory_kib": 16366488
+        },
+        {
+          "job": 141546942931,
+          "role": "cloud",
+          "started_at": "2026-11-30T00:04:02Z",
+          "completed_at": "2026-11-30T00:04:32Z",
+          "conclusion": "success",
+          "command_seconds": 12.571,
+          "runner_memory_kib": 16367500
+        },
+        {
+          "job": 141546942799,
+          "role": "build",
+          "started_at": "2026-11-30T00:04:02Z",
+          "completed_at": "2026-11-30T00:06:42Z",
+          "conclusion": "success",
+          "command_seconds": 145.807,
+          "runner_memory_kib": 16367500
+        },
+        {
+          "job": 141547779776,
+          "role": "device-attendance",
+          "started_at": "2026-11-30T00:10:27Z",
+          "completed_at": "2026-11-30T00:14:28Z",
+          "conclusion": "success",
+          "command_seconds": 211.758,
+          "runner_memory_kib": 16367500
+        },
+        {
+          "job": 141547779715,
+          "role": "device-repository",
+          "started_at": "2026-11-30T00:07:59Z",
+          "completed_at": "2026-11-30T00:10:57Z",
+          "conclusion": "success",
+          "command_seconds": 120.017,
+          "runner_memory_kib": 16078384
+        },
+        {
+          "job": 141547779669,
+          "role": "device-foundation",
+          "started_at": "2026-11-30T00:07:58Z",
+          "completed_at": "2026-11-30T00:10:39Z",
+          "conclusion": "success",
+          "command_seconds": 132.335,
+          "runner_memory_kib": 16367500
+        },
+        {
+          "job": 141547779707,
+          "role": "device-full",
+          "started_at": "2026-11-30T00:10:03Z",
+          "completed_at": "2026-11-30T00:14:41Z",
+          "conclusion": "success",
+          "command_seconds": 230.964,
+          "runner_memory_kib": 16367500
+        }
+      ]
+    },
+    {
+      "run": 46326682563,
+      "source": "725049610067f6bbfee559e308aadb5070d833c4",
+      "attempt": 1,
+      "event": "push",
+      "conclusion": "success",
+      "tested_apk": true,
+      "started_at": "2026-11-30T00:04:08Z",
+      "completed_at": "2026-11-30T00:13:08Z",
+      "elapsed_seconds": 540,
+      "full_start_after_build_seconds": 47,
+      "max_device_start_after_build_seconds": 187,
+      "coverage": {
+        "python_host": 941,
+        "python_cloud": 941,
+        "kotlin": 78,
+        "device": 15,
+        "sql_schema": 11,
+        "sql_fixtures": 11,
+        "gateway_pass": true
+      },
+      "runner": {
+        "image": "20261122.23.1",
+        "os": "Linux",
+        "arch": "X64",
+        "logical_cpus": 4
+      },
+      "profile": "tuned",
+      "requested_profile": "auto",
+      "configuration_cache": false,
+      "offline_after_reports": false,
+      "dependency_report_mode": "batch",
+      "sdk_cache_hit": true,
+      "shared_dependency_cache_hit": true,
+      "wrapper_cache_hit": true,
+      "sdk_versions": [
+        "platforms/android-36=2",
+        "build-tools/36.0.0=36.0.0",
+        "platform-tools=37.0.3",
+        "emulator=37.3.10",
+        "system-images/android-35/google_apis/x86_64=9"
+      ],
+      "apk_sha256": "5d0ddfa1294f848cf97ad6817c68bc0903dc1e6f4571282c21c20e523866819c",
+      "timings_seconds": {
+        "build": 129.561,
+        "full_device": 291.133,
+        "lint": 95.89,
+        "instrumentation": 237.869,
+        "emulator_boot": 37.745,
+        "gate_wait": 21.369
+      },
+      "jobs": [
+        {
+          "job": 141546988599,
+          "role": "core",
+          "started_at": "2026-11-30T00:04:11Z",
+          "completed_at": "2026-11-30T00:06:47Z",
+          "conclusion": "success",
+          "command_seconds": 138.843,
+          "runner_memory_kib": 16078388
+        },
+        {
+          "job": 141546988511,
+          "role": "cloud",
+          "started_at": "2026-11-30T00:04:11Z",
+          "completed_at": "2026-11-30T00:04:39Z",
+          "conclusion": "success",
+          "command_seconds": 12.62,
+          "runner_memory_kib": 16366488
+        },
+        {
+          "job": 141546988262,
+          "role": "build",
+          "started_at": "2026-11-30T00:04:12Z",
+          "completed_at": "2026-11-30T00:06:38Z",
+          "conclusion": "success",
+          "command_seconds": 130.842,
+          "runner_memory_kib": 16367496
+        },
+        {
+          "job": 141547760273,
+          "role": "device-attendance",
+          "started_at": "2026-11-30T00:09:45Z",
+          "completed_at": "2026-11-30T00:13:01Z",
+          "conclusion": "success",
+          "command_seconds": 142.367,
+          "runner_memory_kib": 16078396
+        },
+        {
+          "job": 141547760152,
+          "role": "device-repository",
+          "started_at": "2026-11-30T00:09:18Z",
+          "completed_at": "2026-11-30T00:12:36Z",
+          "conclusion": "success",
+          "command_seconds": 171.613,
+          "runner_memory_kib": 16367500
+        },
+        {
+          "job": 141547760166,
+          "role": "device-foundation",
+          "started_at": "2026-11-30T00:07:25Z",
+          "completed_at": "2026-11-30T00:10:01Z",
+          "conclusion": "success",
+          "command_seconds": 112.169,
+          "runner_memory_kib": 16367500
+        },
+        {
+          "job": 141547760174,
+          "role": "device-full",
+          "started_at": "2026-11-30T00:07:25Z",
+          "completed_at": "2026-11-30T00:13:08Z",
+          "conclusion": "success",
+          "command_seconds": 291.098,
+          "runner_memory_kib": 16367500
+        }
+      ]
+    },
+    {
+      "run": 46326685524,
+      "source": "725049610067f6bbfee559e308aadb5070d833c4",
+      "attempt": 1,
+      "event": "push",
+      "conclusion": "success",
+      "tested_apk": true,
+      "started_at": "2026-11-30T00:04:10Z",
+      "completed_at": "2026-11-30T00:16:21Z",
+      "elapsed_seconds": 731,
+      "full_start_after_build_seconds": 198,
+      "max_device_start_after_build_seconds": 198,
+      "coverage": {
+        "python_host": 941,
+        "python_cloud": 941,
+        "kotlin": 78,
+        "device": 15,
+        "sql_schema": 11,
+        "sql_fixtures": 11,
+        "gateway_pass": true
+      },
+      "runner": {
+        "image": "20261122.23.1",
+        "os": "Linux",
+        "arch": "X64",
+        "logical_cpus": 4
+      },
+      "profile": "tuned",
+      "requested_profile": "auto",
+      "configuration_cache": false,
+      "offline_after_reports": false,
+      "dependency_report_mode": "batch",
+      "sdk_cache_hit": true,
+      "shared_dependency_cache_hit": true,
+      "wrapper_cache_hit": true,
+      "sdk_versions": [
+        "platforms/android-36=2",
+        "build-tools/36.0.0=36.0.0",
+        "platform-tools=37.0.3",
+        "emulator=37.3.10",
+        "system-images/android-35/google_apis/x86_64=9"
+      ],
+      "apk_sha256": "df0c66dad63415119611112d5b311fa39e3c3d850e5bd49123856502e8223e96",
+      "timings_seconds": {
+        "build": 140.513,
+        "full_device": 297.191,
+        "lint": 103.447,
+        "instrumentation": 243.731,
+        "emulator_boot": 36.228,
+        "gate_wait": 0.365
+      },
+      "jobs": [
+        {
+          "job": 141546998097,
+          "role": "core",
+          "started_at": "2026-11-30T00:04:14Z",
+          "completed_at": "2026-11-30T00:06:53Z",
+          "conclusion": "success",
+          "command_seconds": 139.495,
+          "runner_memory_kib": 16078392
+        },
+        {
+          "job": 141546998273,
+          "role": "cloud",
+          "started_at": "2026-11-30T00:04:13Z",
+          "completed_at": "2026-11-30T00:04:40Z",
+          "conclusion": "success",
+          "command_seconds": 13.005,
+          "runner_memory_kib": 16367500
+        },
+        {
+          "job": 141546998358,
+          "role": "build",
+          "started_at": "2026-11-30T00:04:34Z",
+          "completed_at": "2026-11-30T00:07:23Z",
+          "conclusion": "success",
+          "command_seconds": 141.838,
+          "runner_memory_kib": 16078392
+        },
+        {
+          "job": 141547989250,
+          "role": "device-attendance",
+          "started_at": "2026-11-30T00:10:28Z",
+          "completed_at": "2026-11-30T00:13:50Z",
+          "conclusion": "success",
+          "command_seconds": 168.544,
+          "runner_memory_kib": 16367504
+        },
+        {
+          "job": 141547989170,
+          "role": "device-repository",
+          "started_at": "2026-11-30T00:10:00Z",
+          "completed_at": "2026-11-30T00:12:16Z",
+          "conclusion": "success",
+          "command_seconds": 98.512,
+          "runner_memory_kib": 16367500
+        },
+        {
+          "job": 141547989171,
+          "role": "device-foundation",
+          "started_at": "2026-11-30T00:09:50Z",
+          "completed_at": "2026-11-30T00:12:01Z",
+          "conclusion": "success",
+          "command_seconds": 93.21,
+          "runner_memory_kib": 16367500
+        },
+        {
+          "job": 141547989188,
+          "role": "device-full",
+          "started_at": "2026-11-30T00:10:41Z",
+          "completed_at": "2026-11-30T00:16:21Z",
+          "conclusion": "success",
+          "command_seconds": 297.157,
+          "runner_memory_kib": 16367496
+        }
+      ]
+    }
+  ],
+  "decision": "retain existing Auto; repeated functional acceptance verified; 4–5 minute end-to-end target not demonstrated; do not adopt unvalidated experiment flags"
+}
