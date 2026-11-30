@@ -33,10 +33,12 @@ internal class MigrationApprovalStore(directory: File, private val key: SecretKe
         updateAAD(HEADER)
         updateAAD(target.toString().toByteArray(Charsets.UTF_8))
     }
-    /** Explicit one-time approval. A hard link publishes a fully synced file without
-     * overwriting another approval, even if two processes race. Unsupported filesystems
-     * reject the operation. Cancellation is checked before the publication boundary only.
-     * If the directory sync fails after publication, require verification before retrying.
+    /** Explicit one-time approval. CREATE_NEW atomically reserves the destination
+     * without replacing an existing file, including on Android where hard links may
+     * be denied. Only encrypted bytes are written. A failed or interrupted write
+     * leaves the consumed slot intact: incomplete ciphertext is never accepted.
+     * Cancellation is checked before reservation. Verification requires the exact
+     * authenticated record and successful file/directory sync; never repair in place.
      */
     fun initialize(approved: MigrationIntegratedReview.Approved, checkpoint: () -> Unit) =
         publish(checkpoint) { commitment(approved, checkpoint) }
@@ -56,19 +58,25 @@ internal class MigrationApprovalStore(directory: File, private val key: SecretKe
                 (HEADER + c.iv + c.doFinal(digest)).also { check(it.size == SIZE) }
             }
         } finally { digest.fill(0) }
-        val temp = at(Failure.TEMP_FILE) { Files.createTempFile(folder, ".migration-approval-", ".pending") }
         try {
-            at(Failure.FILE_SYNC) {
-                FileChannel.open(temp, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
+            checkpoint()
+            // CREATE_NEW performs the existence check and creation atomically.
+            // No truncate, replace, unlink or retry after this boundary.
+            val channel = at(Failure.PUBLICATION) {
+                FileChannel.open(target, StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+            }
+            channel.use {
+                // Persist the reservation before writing; never clean up a failed slot.
+                at(Failure.DIRECTORY_SYNC) { syncDirectory() }
+                at(Failure.FILE_SYNC) {
                     val bytes = ByteBuffer.wrap(payload)
-                    while (bytes.hasRemaining()) check(channel.write(bytes) > 0)
-                    channel.force(true)
+                    while (bytes.hasRemaining()) check(it.write(bytes) > 0)
+                    it.force(true)
                 }
             }
-            checkpoint()
-            at(Failure.PUBLICATION) { Files.createLink(target, temp) }
             at(Failure.DIRECTORY_SYNC) { syncDirectory() }
-        } finally { payload.fill(0); Files.deleteIfExists(temp) }
+        } finally { payload.fill(0) }
     }
 
     /** Missing, corrupt, wrong-key or changed source is rejected; never regenerate here. */
@@ -88,6 +96,9 @@ internal class MigrationApprovalStore(directory: File, private val key: SecretKe
                 val buf = ByteBuffer.wrap(raw)
                 while (buf.hasRemaining()) check(channel.read(buf) > 0)
                 check(channel.read(ByteBuffer.allocate(1)) == -1)
+                // A reader racing initial publication must not accept data before it
+                // has been synced. Reject on any unsupported/failed durability check.
+                at(Failure.FILE_SYNC) { channel.force(true) }
             }
             check(raw.copyOfRange(0, HEADER.size).contentEquals(HEADER))
             val offset = HEADER.size + NONCE

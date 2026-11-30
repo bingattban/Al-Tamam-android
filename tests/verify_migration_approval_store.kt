@@ -51,6 +51,16 @@ fun main() {
         f.writeBytes(raw.copyOf(64)); reject { s.requireApproved(approved) {} }
         f.writeBytes(raw + 0.toByte()); reject { s.requireApproved(approved) {} }
     }
+    test("interrupted exclusive publication cannot be replaced or approved") { d ->
+        val f = file(d)
+        for (partial in listOf(ByteArray(0), "ATMA1".toByteArray(), ByteArray(64))) {
+            // Simulate an interruption after the exclusive reservation.
+            f.writeBytes(partial)
+            reject { Store(d,key).requireApproved(approved) {} }
+            reject { Store(d,key).initialize(approved) {} }
+            check(f.exists() && f.readBytes().contentEquals(partial))
+        }
+    }
     test("missing approval is never silently created") { d ->
         val s=Store(d,key); reject { s.requireApproved(approved) {} }; check(d.listFiles()!!.isEmpty())
         s.initialize(approved) {}; check(file(d).delete()); reject { s.requireApproved(approved) {} }; check(!file(d).exists())
