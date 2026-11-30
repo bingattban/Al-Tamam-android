@@ -18,7 +18,9 @@ import javax.crypto.spec.GCMParameterSpec
  * No automatic recreation on missing/corrupt files; initialize only by explicit approval.
  */
 internal class MigrationApprovalStore(directory: File, private val key: SecretKey) {
-    class Rejected : IllegalStateException("Migration approval store rejected")
+    internal enum class Failure { GENERAL, SCOPE, ROOT, ALIAS, SLOT, DIRECTORY_SYNC, KEY_PROVIDER, ENCRYPT, TEMP_FILE, FILE_SYNC, PUBLICATION }
+    class Rejected internal constructor(internal val stage: Failure = Failure.GENERAL) :
+        IllegalStateException("Migration approval store rejected")
     private val folder = guarded { directory.absoluteFile.also {
         check(it == it.canonicalFile && Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS))
         check(key.algorithm == "AES")
@@ -48,21 +50,24 @@ internal class MigrationApprovalStore(directory: File, private val key: SecretKe
         check(!Files.exists(target, LinkOption.NOFOLLOW_LINKS))
         val digest = buildDigest()
         val payload = try {
-            val c = cipher(Cipher.ENCRYPT_MODE)
-            check(c.iv.size == NONCE)
-            HEADER + c.iv + c.doFinal(digest)
+            at(Failure.ENCRYPT) {
+                val c = cipher(Cipher.ENCRYPT_MODE)
+                check(c.iv.size == NONCE)
+                (HEADER + c.iv + c.doFinal(digest)).also { check(it.size == SIZE) }
+            }
         } finally { digest.fill(0) }
-        check(payload.size == SIZE)
-        val temp = Files.createTempFile(folder, ".migration-approval-", ".pending")
+        val temp = at(Failure.TEMP_FILE) { Files.createTempFile(folder, ".migration-approval-", ".pending") }
         try {
-            FileChannel.open(temp, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
-                val bytes = ByteBuffer.wrap(payload)
-                while (bytes.hasRemaining()) check(channel.write(bytes) > 0)
-                channel.force(true)
+            at(Failure.FILE_SYNC) {
+                FileChannel.open(temp, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
+                    val bytes = ByteBuffer.wrap(payload)
+                    while (bytes.hasRemaining()) check(channel.write(bytes) > 0)
+                    channel.force(true)
+                }
             }
             checkpoint()
-            Files.createLink(target, temp)
-            syncDirectory()
+            at(Failure.PUBLICATION) { Files.createLink(target, temp) }
+            at(Failure.DIRECTORY_SYNC) { syncDirectory() }
         } finally { payload.fill(0); Files.deleteIfExists(temp) }
     }
 
@@ -130,6 +135,9 @@ internal class MigrationApprovalStore(directory: File, private val key: SecretKe
         private val HEADER = "ATMA1".toByteArray(Charsets.US_ASCII)
         private const val NONCE = 12
         private const val SIZE = 5 + NONCE + 32 + 16
-        private inline fun <T> guarded(block: () -> T): T = try { block() } catch (_: Exception) { throw Rejected() }
+        private inline fun <T> at(stage: Failure, block: () -> T): T = try { block() }
+            catch (e: Rejected) { throw e }
+            catch (_: Exception) { throw Rejected(stage) }
+        private inline fun <T> guarded(block: () -> T): T = at(Failure.GENERAL, block)
     }
 }

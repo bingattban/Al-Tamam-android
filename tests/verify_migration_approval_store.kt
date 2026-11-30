@@ -37,6 +37,13 @@ fun main() {
         reject { s.requireApproved(G.approve(scope.copy(sourceLineage=UUID(4,5)),source()) {}) {} }
         reject { s.requireApproved(G.approve(scope.copy(organization=UUID(4,5)),source()) {}) {} }
     }
+    test("invalid encryption key is rejected with fixed diagnostic and no output") { d ->
+        val bad = javax.crypto.spec.SecretKeySpec(ByteArray(7), "AES")
+        val error = runCatching { Store(d,bad).initialize(approved){} }.exceptionOrNull()
+        check(error is Store.Rejected && error.stage == Store.Failure.ENCRYPT)
+        check(error.message == "Migration approval store rejected" && error.cause == null)
+        check(d.listFiles()!!.isEmpty())
+    }
     test("wrong key, corruption, truncation, excess bytes") { d ->
         val s = Store(d,key); s.initialize(approved) {}; val f = file(d); val raw = f.readBytes()
         reject { Store(d,wrong).requireApproved(approved) {} }

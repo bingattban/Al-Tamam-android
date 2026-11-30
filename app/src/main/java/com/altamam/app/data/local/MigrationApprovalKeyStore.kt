@@ -19,9 +19,9 @@ import javax.crypto.SecretKey
  * Neither directory loss nor alias loss alone permits replacement. Simultaneous loss
  * of all local anchors (e.g. app data/keystore reset) cannot be detected locally. */
 internal class MigrationApprovalKeyStore private constructor(
-    private val root: File, private val keys: KeyBackend
+    private val root: File, private val keys: KeyBackend, private val trustedContextPath: Boolean = false
 ) {
-    constructor(context: Context) : this(context.noBackupFilesDir, AndroidKeys)
+    constructor(context: Context) : this(context.noBackupFilesDir, AndroidKeys, true)
 
     internal interface KeyBackend {
         fun exists(alias: String): Boolean
@@ -29,10 +29,7 @@ internal class MigrationApprovalKeyStore private constructor(
         fun load(alias: String): SecretKey?
     }
 
-    private fun rootPath() = root.absoluteFile.let {
-        check(it == it.canonicalFile && Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS))
-        it.toPath()
-    }
+    private fun rootPath() = resolveRoot(root, trustedContextPath)
 
     private fun checkScope(expected: MigrationIdentityMap.Scope, plan: MigrationCalendarPreview.Plan) {
         check(expected == plan.source.review.identity.scope)
@@ -42,17 +39,19 @@ internal class MigrationApprovalKeyStore private constructor(
      * provisioner across processes. Never remove the directory or alias on failure. */
     fun initializePlan(expected: MigrationIdentityMap.Scope, plan: MigrationCalendarPreview.Plan,
                        checkpoint: () -> Unit) = guarded {
-        checkScope(expected, plan)
-        checkpoint()
-        val base = rootPath()
+        at(MigrationApprovalStore.Failure.SCOPE) { checkScope(expected, plan); checkpoint() }
+        val base = at(MigrationApprovalStore.Failure.ROOT) { rootPath() }
         val folder = base.resolve(DIRECTORY)
-        check(!keys.exists(ALIAS))
-        Files.createDirectory(folder)
-        FileChannel.open(base, StandardOpenOption.READ).use { it.force(true) }
+        at(MigrationApprovalStore.Failure.ALIAS) { check(!keys.exists(ALIAS)) }
+        at(MigrationApprovalStore.Failure.SLOT) { Files.createDirectory(folder) }
+        at(MigrationApprovalStore.Failure.DIRECTORY_SYNC) {
+            FileChannel.open(base, StandardOpenOption.READ).use { it.force(true) }
+        }
         checkpoint()
-        check(!keys.exists(ALIAS))
-        val key = keys.create(ALIAS)
-        check(keys.exists(ALIAS) && key.algorithm == "AES")
+        val key = at(MigrationApprovalStore.Failure.KEY_PROVIDER) {
+            check(!keys.exists(ALIAS))
+            keys.create(ALIAS).also { check(keys.exists(ALIAS) && it.algorithm == "AES") }
+        }
         MigrationApprovalStore(folder.toFile(), key).initializePlan(plan, checkpoint)
     }
 
@@ -105,7 +104,20 @@ internal class MigrationApprovalKeyStore private constructor(
         internal const val DIRECTORY = "migration_approval_slot_v1"
         internal const val ALIAS = "altamam_migration_approval_slot_v1"
         internal fun forTest(root: File, keys: KeyBackend) = MigrationApprovalKeyStore(root, keys)
-        private inline fun <T> guarded(block: () -> T): T = try { block() }
-            catch (_: Exception) { throw MigrationApprovalStore.Rejected() }
+        // Context is the sole source of a trusted Android parent alias (e.g. /data/user/0).
+        // Never accept a symbolic link at the slot root itself or relax caller-supplied paths.
+        internal fun resolveRoot(root: File, trustedContextPath: Boolean): java.nio.file.Path {
+            val absolute = root.absoluteFile
+            check(Files.isDirectory(absolute.toPath(), LinkOption.NOFOLLOW_LINKS))
+            val canonical = absolute.canonicalFile
+            check(absolute == canonical || (trustedContextPath &&
+                canonical == File(checkNotNull(absolute.parentFile).canonicalFile, absolute.name)))
+            check(Files.isDirectory(canonical.toPath(), LinkOption.NOFOLLOW_LINKS))
+            return canonical.toPath()
+        }
+        private inline fun <T> at(stage: MigrationApprovalStore.Failure, block: () -> T): T = try { block() }
+            catch (e: MigrationApprovalStore.Rejected) { throw e }
+            catch (_: Exception) { throw MigrationApprovalStore.Rejected(stage) }
+        private inline fun <T> guarded(block: () -> T): T = at(MigrationApprovalStore.Failure.GENERAL, block)
     }
 }

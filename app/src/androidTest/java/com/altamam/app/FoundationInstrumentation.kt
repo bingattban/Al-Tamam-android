@@ -100,7 +100,9 @@ class FoundationInstrumentation : Instrumentation() {
             // Only fixed labels and source locations; never exception messages or fixture values.
             val frame = e.stackTrace.firstOrNull { it.className.startsWith("com.altamam.app.") }
             val location = frame?.let { "${it.className}.${it.methodName}:${it.lineNumber}" } ?: "unavailable"
-            result.putString("stream", "\n" + evidence() + "FAIL: $activeCheck type=${e.javaClass.simpleName} source=$location\n")
+            val approvalStage = (e as? com.altamam.app.data.local.MigrationApprovalStore.Rejected)?.stage?.name
+            val detail = approvalStage?.let { " approval_stage=$it" }.orEmpty()
+            result.putString("stream", "\n" + evidence() + "FAIL: $activeCheck type=${e.javaClass.simpleName} source=$location$detail\n")
             finish(Activity.RESULT_CANCELED, result)
         }
     }

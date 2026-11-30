@@ -107,6 +107,26 @@ fun main() {
         check(keys.creates==0 && other.listFiles()!!.isEmpty())
         Files.delete(link.toPath()); Files.delete(folder(root).toPath())
     }
+    test("trusted Context parent alias resolves but root symlink and arbitrary alias reject") { root, _ ->
+        val parent = root.resolve("real-parent").apply { mkdir() }
+        val dir = parent.resolve("no_backup").apply { mkdir() }
+        val alias = root.resolve("parent-alias")
+        Files.createSymbolicLink(alias.toPath(), parent.toPath())
+        val throughAlias = alias.resolve("no_backup")
+        check(K.resolveRoot(throughAlias, true) == dir.toPath())
+        check(runCatching { K.resolveRoot(throughAlias, false) }.isFailure)
+        val leaf = root.resolve("leaf-alias")
+        Files.createSymbolicLink(leaf.toPath(), dir.toPath())
+        check(runCatching { K.resolveRoot(leaf, true) }.isFailure)
+        Files.delete(leaf.toPath()); Files.delete(alias.toPath())
+    }
+    test("provider failure is classified without leaking exception messages") { root, keys ->
+        keys.fail = true
+        val failure = runCatching { K.forTest(root, keys).initializePlan(scope,p){} }.exceptionOrNull()
+        check(failure is Store.Rejected && failure.stage == Store.Failure.KEY_PROVIDER)
+        check(failure.message == "Migration approval store rejected" && failure.cause == null)
+        check(folder(root).isDirectory && keys.creates == 1)
+    }
     test("concurrent provisioners create exactly one key and approval") { root, keys ->
         val start=CountDownLatch(1); val success=AtomicInteger(); val refused=AtomicInteger()
         val threads=List(8){Thread { start.await(); try { K.forTest(root,keys).initializePlan(scope,p){}; success.incrementAndGet() }
