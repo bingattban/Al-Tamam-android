@@ -35,6 +35,10 @@ class PostgresRehearsalRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for name, mode in [('shared',0o755), ('private,other',0o700)]:
                 path=Path(folder)/name; path.mkdir(mode=mode)
+                # mkdir is filtered by the acceptance runner's restrictive umask.
+                # Set the intended fixture permissions explicitly before testing rejection.
+                path.chmod(mode)
+                self.assertEqual(path.stat().st_mode & 0o777,mode)
                 with patch.dict(os.environ,{},clear=True), self.assertRaises(DestinationRejected):
                     rehearse_with_retry(*encode(fixture()),database='altamam_rehearsal_test',socket_dir=str(path))
 

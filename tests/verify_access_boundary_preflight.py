@@ -24,6 +24,7 @@ class AccessBoundaryPreflight(unittest.TestCase):
         policies=set(re.findall(r"\('([^']+)','([^']+)',(true|false)\)",manifest('rel,policy_name,permissive')))
         self.assertEqual(policies,{(t,n,'false' if r else 'true') for n,t,r in re.findall(r'^create policy (\w+) on (\w+\.\w+)( as restrictive)? for select to authenticated',DDL,re.M)})
         self.assertEqual(len(policies),34)
+        self.assertEqual(gate.EXPECTED_POLICY_COUNT,len(policies))
         functions=set(re.findall(r"\('([^']+)'\)",manifest('routine')))
         self.assertEqual(functions,set(re.findall(r'^create function (\w+\.\w+)\(',DDL,re.M)))
         self.assertEqual(len(functions),35)
@@ -111,18 +112,18 @@ class AccessBoundaryPreflight(unittest.TestCase):
         self.assertIn('check_policy_predicates(sql, trusted_policy_fingerprint, schema_dir)',runner)
 
     def test_policy_fingerprint_rejects_invalid_count_or_output(self):
-        good='17|'+'a'*32
+        good='34|'+'a'*32
         def result(value):
             return Mock(return_value=subprocess.CompletedProcess([],0,stdout=value+'\n'))
         self.assertEqual(gate.policy_fingerprint(result(good)),good)
-        for bad in ('','16|'+'a'*32,'18|'+'a'*32,'17|missing',good+'\n'+good,'17|'+'x'*32):
+        for bad in ('','33|'+'a'*32,'35|'+'a'*32,'34|missing',good+'\n'+good,'34|'+'x'*32):
             with self.subTest(bad=bad),self.assertRaisesRegex(RuntimeError,'Unexpected policy predicate'):
                 gate.policy_fingerprint(result(bad))
         with self.assertRaisesRegex(RuntimeError,'Invalid trusted'):
-            gate.check_policy_predicates(Mock(), '17|missing')
+            gate.check_policy_predicates(Mock(), '34|missing')
 
     def test_policy_predicate_probes_detect_and_restore(self):
-        good='17|'+'a'*32; bad='17|'+'b'*32
+        good='34|'+'a'*32; bad='34|'+'b'*32
         state={'mutated':False,'reads':0,'writes':[]}
         def simulate(*args,**kwargs):
             if '-f' in args:
