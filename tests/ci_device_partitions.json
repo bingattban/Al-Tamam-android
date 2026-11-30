@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "status": "parallel_pr_full_reference_main_and_manual",
+  "groups": {
+    "attendance": [
+      "RepositoryAttendanceChecks"
+    ],
+    "repository": [
+      "RepositoryFoundationChecks",
+      "MandatoryAttendanceChecks",
+      "MandatorySecondChecks",
+      "QuickAttendanceInstrumentationChecks",
+      "PreLinkRequirementsChecks"
+    ],
+    "foundation": [
+      "exerciseFreshDatabase",
+      "exerciseUpgrade",
+      "ReminderMigrationChecks",
+      "exerciseCorruptionPreservation",
+      "MembershipInstrumentationChecks",
+      "exerciseArabicPdf",
+      "exerciseBackupDirectoryDurability",
+      "exerciseExcelXmlSecurity",
+      "exerciseSyncKeyStore"
+    ]
+  },
+  "notes": "Three independent fresh emulator partitions cover all 15 groups on every acceptance run. Main pushes and manual runs additionally require the original full reference. No individual shard grants acceptance. Membership group is independent and now assigned to foundation; the dependent attendance group remains intact."
+}

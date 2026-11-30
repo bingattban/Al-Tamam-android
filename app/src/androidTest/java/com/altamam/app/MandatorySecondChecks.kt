@@ -92,7 +92,16 @@ object MandatorySecondChecks {
                     check(other == null || other.daySymbol(date.dayOfMonth) == "·")
                     val out = ByteArrayOutputStream()
                     ExcelHelper.exportMonthlyRosterToXlsx(out,month,roster,"DEMO", checkAccess = {})
-                    check(sheetCells(out.toByteArray())["${columnLetter(4+date.dayOfMonth)}3"] == status.symbol)
+                    val cells = sheetCells(out.toByteArray())
+                    // Header is row 1; employee rows start at row 2. Locate the
+                    // exported employee by the exact roster order, not a fixed row 3.
+                    val employeeRow = roster.indexOfFirst { it.employeeId == b.id } + 2
+                    val dayColumn = columnLetter(4 + date.dayOfMonth)
+                    check(cells["B$employeeRow"] == b.employeeCode) { "Excel employee row mismatch" }
+                    check(cells["${dayColumn}1"] == date.dayOfMonth.toString()) { "Excel day heading mismatch" }
+                    check(cells["$dayColumn$employeeRow"] == status.symbol) {
+                        "Excel status mismatch for ${rec.attendanceDate} at $dayColumn$employeeRow"
+                    }
                 }
                 val home = repo.getHomeData()
                 check(home.first.single { it.key == "total" }.count == home.second.size)
