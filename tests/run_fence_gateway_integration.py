@@ -210,9 +210,9 @@ def integration(connect):
     jwk = p256_jwk(signing_key.public_key(), 'integration')
     verifier = TrustedJwtVerifier(ISSUER, {'keys': [jwk]})
 
-    def settle(r, c, factory=connect, *, key=signing_key):
+    def settle(r, c, factory=connect, *, key=signing_key, restricted_execution=False):
         token = jwt.encode(c, key, algorithm='ES256', headers={'kid': 'integration'})
-        return json.loads(gateway.settle(json.dumps(r).encode(), token, issuer=ISSUER, verify_jwt=verifier, connect=factory))
+        return json.loads(gateway.settle(json.dumps(r).encode(), token, issuer=ISSUER, verify_jwt=verifier, connect=factory, restricted_execution=restricted_execution))
 
     def rejected(r, c, factory=connect):
         try:
@@ -288,6 +288,62 @@ def integration(connect):
         raise RuntimeError('Delayed override accepted')
     check(query('select count(*) from public.at_audit_logs where organization_id=%s',(org,))[0]==3,'Fence changed audit history')
     check(query('select revision from public.at_attendance where organization_id=%s and employee_id=%s and official_date=%s',(org,other,day))[0]==2,'Fence changed attendance')
+    # Positive restricted execution, in a separate disposable role fixture.
+    from pilot_execution_candidate import candidate_statements, cleanup_statements, LOGIN, EXECUTOR
+    from cloud_pilot_plan import screen_pilot_role
+    with connect() as conn:
+        for statement in candidate_statements():
+            conn.execute(statement)
+    try:
+        def limited():
+            return connect(LOGIN)
+        def scoped_settle(r,c):
+            return settle(r,c,limited,restricted_execution=True)
+        def scoped_rejected(r,c):
+            try:
+                scoped_settle(r,c)
+            except gateway.GatewayRejected:
+                return
+            raise RuntimeError('Restricted gateway accepted rejected request')
+        def sql_denied(sql):
+            with limited() as conn:
+                try:
+                    conn.execute(sql)
+                except Exception as exc:
+                    check(getattr(exc,'sqlstate',None)=='42501','Unexpected restricted SQL error')
+                    conn.rollback()
+                else:
+                    raise RuntimeError('Restricted login escaped execution boundary')
+        with limited() as conn, conn.cursor() as cur:
+            screen_pilot_role(cur)
+            cur.execute("select pg_catalog.pg_has_role(current_user,%s,'MEMBER')",(EXECUTOR,))
+            check(cur.fetchone()==(False,),'Login is member of executor')
+        sql_denied('set role altamam_fence_executor')
+        sql_denied('select * from at_private.attendance_edit_tickets')
+        sql_denied('select * from at_private.attendance_operation_fences')
+        sql_denied('update public.at_organizations set name=name where false')
+        fresh=request(root_claims,other,absent,2)
+        check(fence_count(fresh)==0,'Restricted normal fixture already processed')
+        check(scoped_settle(fresh,root_claims)['result']=='fenced' and fence_count(fresh)==1,
+              'Restricted normal fence did not commit')
+        check(scoped_settle(fresh,root_claims)['result']=='fenced' and fence_count(fresh)==1,
+              'Restricted normal replay changed evidence')
+        check(scoped_settle(committed,root_claims)['result']=='committed',
+              'Restricted normal receipt unavailable')
+        check(scoped_settle(committed_override,admin_claims)['revision']=='2',
+              'Restricted override receipt unavailable')
+        check(scoped_settle(cancel,root_claims)['result']=='fenced' and fence_count(cancel)==1,
+              'Restricted override replay unavailable')
+        scoped_rejected(dict(cancel,base_revision='1'),root_claims)
+        check(fence_count(cancel)==1,'Wrong base changed durable evidence')
+        scoped_rejected(request(sup_claims,employee,absent,1),sup_claims)
+        check(query('select count(*) from public.at_audit_logs where organization_id=%s',(org,))[0]==3,
+              'Restricted gateway modified attendance audit')
+    finally:
+        with connect() as conn:
+            for statement in cleanup_statements():
+                conn.execute(statement)
+    print('PASS: restricted login normal fence, committed receipts, override replay and direct SQL denial',flush=True)
     # Valid signature is necessary but never sufficient: the database must
     # reject stale membership/session and out-of-scope requests despite metadata.
     blocked = request(sup_claims, employee, absent, 1)
