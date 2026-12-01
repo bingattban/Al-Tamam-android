@@ -76,6 +76,26 @@ jobs:
             echo 'CI_PREREQUISITES: PostgreSQL 17 and Python dependencies verified'
           else
             time sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+            # Noble ships PostgreSQL 16; PG17 needs the official PGDG repository
+            # when the hosted runner does not already provide a candidate.
+            if ! apt-cache show postgresql-17 >/dev/null 2>&1; then
+              (
+                set -euo pipefail
+                keydir=$(mktemp -d)
+                trap 'rm -rf "$keydir"' EXIT
+                curl --fail --silent --show-error --proto '=https' --tlsv1.2 \
+                  --connect-timeout 15 --max-time 60 --retry 3 --retry-max-time 120 \
+                  --output "$keydir/pgdg.asc" https://www.postgresql.org/media/keys/ACCC4CF8.asc
+                # Refuse extra primary keys as well as an unexpected fingerprint.
+                fingerprints=$(gpg --batch --no-options --homedir "$keydir" --with-colons --show-keys "$keydir/pgdg.asc" | awk -F: '$1=="pub"{primary=1;next} $1=="fpr" && primary{print $10;primary=0}')
+                test "$fingerprints" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+                sudo install -d -m 0755 /etc/apt/keyrings
+                sudo install -m 0644 "$keydir/pgdg.asc" /etc/apt/keyrings/altamam-pgdg.asc
+                printf '%s\n' 'deb [signed-by=/etc/apt/keyrings/altamam-pgdg.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/altamam-pgdg.list >/dev/null
+              )
+              time sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+              apt-cache show postgresql-17 >/dev/null
+            fi
             for attempt in 1 2 3; do
               if time sudo apt-get install -y --no-install-recommends postgresql-17 -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30; then
                 break
