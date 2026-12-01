@@ -206,6 +206,7 @@ def exercise_contention(raw, pin, socket, sql, connect):
                       connect_timeout=5, autocommit=False)
     released = False
     delays = []
+    exhausted_delays = []
 
     def release():
         nonlocal released
@@ -234,6 +235,18 @@ def exercise_contention(raw, pin, socket, sql, connect):
             require(getattr(exc, 'sqlstate', None) == '55P03')
         else:
             raise RuntimeError('locked destination was accepted')
+        # Keep the blocker through the entire retry budget. No additional retry is allowed.
+        def keep_locked(delay):
+            require(delay == 0.25 and not exhausted_delays and not released)
+            exhausted_delays.append(delay)
+
+        try:
+            rehearse_with_retry(raw, pin, max_attempts=2, sleep=keep_locked, **options)
+        except Exception as exc:
+            require(getattr(exc, 'sqlstate', None) == '55P03')
+        else:
+            raise RuntimeError('persistent lock was accepted')
+        require(exhausted_delays == [0.25] and not released)
         # Still locked: one further failure must trigger exactly one bounded retry.
         report = rehearse_with_retry(raw, pin, max_attempts=2, sleep=after_timeout, **options)
         require(released and delays == [0.25] and report['attempts'] == 2)
@@ -242,7 +255,7 @@ def exercise_contention(raw, pin, socket, sql, connect):
         release()
     require(capture_baseline(sql) == before)
     return {'lock_timeout_rejected': True, 'contention_retry_verified': True,
-            'contention_baseline_unchanged': True}
+            'contention_baseline_unchanged': True, 'retry_budget_exhausted': True}
 
 
 def exercise_late_readback_mismatch(raw, pin, socket, sql):

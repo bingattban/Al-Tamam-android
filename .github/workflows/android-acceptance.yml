@@ -229,6 +229,13 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         run: |
           python3 tests/ci_parallel_evidence.py prepare-pr "$RUNNER_TEMP/altamam-build-input" "$RUNNER_TEMP/altamam-shard-results" "$RUNNER_TEMP/altamam-test-artifact"
+      - name: Restore Gradle dependencies and wrapper for Release
+        uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-disabled: ${{ inputs.cold_cache == true }}
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
       - name: Build and review unsigned local Release
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
