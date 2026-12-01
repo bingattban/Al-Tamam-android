@@ -2102,3 +2102,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot foreground control loop | 2026-12-01]
 - PR #40 verified 7/7 including both PostgreSQL majors (46719330640); merged dad9c6d2e830ad75a476aecc7bb15dc0fb132e18.
 - Compose explicit foreground child loop: initial JWKS refresh before listener start; refresh at 60 seconds measured from attempt start against existing 120-second TTL; healthy watchdog pulses every 0.5 seconds; no request-triggered refresh, retry or restart. SIGTERM requests ordered shutdown. Nonzero exit on startup/refresh/listener/drain failure. Seven deterministic local tests. No actual bootstrap, credentials, external deployment, schema writes or Supabase calls. OS containment, certificate provisioning and live role validation remain mandatory. CI pending.
+
+[Cloud pilot secure local bootstrap | 2026-12-01]
+- PR #41 verified all seven jobs (46723950461), PG16/17 included; merged a49d7a5a38a781ed33a3eccf2fc0acacb55f3a5b.
+- Add strict private config/CA/TLS keypair validation with digest-pinned local snapshots, deferred private password file, loopback-only explicit child composition, offline --check CLI and Arabic provisioning guide. Six local regression tests. No live CLI, credentials committed, cloud calls, deployment or database changes. Certificate hostname/expiry validation, live privileges, OS containment and actual external routing remain required. CI pending.
