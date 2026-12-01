@@ -22,6 +22,7 @@ from cloud_pilot_runtime import PilotRuntime
 from cloud_pilot_listener import PilotListener
 from cloud_pilot_child import run_signal_child
 from jwt_verifier import unique
+from pilot_certificate import verify_certificate_identity
 
 CONFIG_KEYS = frozenset(('project_ref', 'ca_sha256', 'authority', 'port',
                          'certificate_sha256', 'key_sha256'))
@@ -86,6 +87,7 @@ def load_local(directory):
         key = private_bytes(directory, 'https-key.pem', 32768)
         require(hmac.compare_digest(hashlib.sha256(cert).hexdigest(), config['certificate_sha256']))
         require(hmac.compare_digest(hashlib.sha256(key).hexdigest(), config['key_sha256']))
+        verify_certificate_identity(cert, authority)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.set_alpn_protocols(['http/1.1'])
@@ -107,8 +109,8 @@ def load_local(directory):
 def run_reviewed_child(directory, *, watchdog_fd, connector):
     """Explicit child composition for a separately reviewed supervisor launch.
 
-    Operator must first review the live role, certificate hostname/expiry,
-    containment and network route. This function never provisions the database.
+    Operator must first review the live role, certificate trust path and
+    revocation, containment and network route. This function never provisions the database.
     Bind only IPv4 loopback; external exposure is a separate operator decision.
     """
     runtime = sock = listener = None
