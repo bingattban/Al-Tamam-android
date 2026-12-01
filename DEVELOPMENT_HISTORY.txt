@@ -2057,6 +2057,17 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [PostgreSQL CI prerequisite repair | 2026-12-01]
 - Runs 46675023839 (PR32) and 46674639785 (main) failed downloading Ubuntu psycopg package (HTTP 503). Retry commit c25adebc8a4c4f16daff9489dd7983f1aaff8596 restored package installation in run 46678934588, but broke the protected command-prefix contract in verify_ci_overlap_contract.py. Restore actual install command prefix and append apt retry/timeout options after package names; no protected test changes. Add isolated shell regression for preinstalled path, transient failures, exhausted retries, update failure and final readiness failure. Full CI must pass before merge; no remote DB or Supabase changes.
 
+[Staging PostgreSQL 17 compatibility gate | 2026-12-01]
+- PR #32 passed all seven jobs in run 46680440765 and merged at 0d9fed81bd357dd6e7a4c794db4eddbed18d6735.
+- Owner-designated staging project Al-Tamamtest inspected read-only: ACTIVE_HEALTHY, PostgreSQL 17.12, no tables in application schemas public/at_private/at_access and no migration history returned. No database changes, credentials, real data or application activation.
+- Retain complete existing PostgreSQL 16 acceptance and migration steps, append fail-closed PostgreSQL 17 prerequisite verification with bounded apt retry, full local cloud acceptance and migration rehearsal within the same mandatory job. Verify executable identity and major before execution; no hosted connection. Independent regression verifies both majors and required gates. Actual Supabase Auth, managed permissions, CA and schema compatibility remain subject to staging verification; full CI pending.
+
+[PostgreSQL 17 CI repository repair | 2026-12-01]
+- Run 46684512835 (PR33) passed PostgreSQL 16 prerequisites, cloud acceptance and migration rehearsal; PG17 package absent from runner APT sources (Unable to locate package). Add official noble-pgdg source only when apt lacks the package, validate exact primary key fingerprint B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 against postgresql.org/download/linux/ubuntu/, use scoped Signed-By key and fail on refresh error. Keep both full PostgreSQL gates and all protected tests. Add offline workflow regressions. No Supabase access or changes in this repair; actual CI pending.
+
 [Cloud host graceful drain | 2026-12-01]
 - PR #32 merged at 0d9fed81bd357dd6e7a4c794db4eddbed18d6735, all seven jobs successful in 46680440765.
 - Track actual outstanding futures independently of response timeouts; terminal drain stops admission and waits for completion with a bounded monotonic deadline. On false, keep service/journal open, escalate to supervisor; no claim of rollback or forced thread termination. Add five offline regressions for empty drain, timed-out active worker, submit/worker failure and invalid timeout. No live network, credentials, Supabase changes, SQL or app activation. Production ingress and process supervision still required.
+
+[Combined acceptance refresh | 2026-12-01]
+- PostgreSQL 17 compatibility PR #33 merged after seven successful jobs (46685825941). Refresh PR #34 against that base; retain both history sections and require fresh full PostgreSQL 16/17 and Android acceptance before merge. No new cloud changes.
