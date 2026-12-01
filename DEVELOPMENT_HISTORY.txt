@@ -2078,3 +2078,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 
 [Strict single-request TLS ingress | 2026-12-01]
 - PR35 verified seven jobs and merged at 4ba2405b33166ff012e494df453c183a6960df2b. Add single-message HTTP/1.1 wire parser on an already handshaken server TLS socket, exact trusted authority, bounded raw headers/body and monotonic I/O deadline, reject ambiguous framing and proxy authority overrides, close after one response, no retry. Add fragmented/invalid framing, limits, cleartext rejection and real local TLS socketpair regressions. No external network, Supabase changes or listener. Accepted socket/handshake limits, certificate provisioning, hard process supervision and real role audit remain necessary. Full CI pending.
+
+[Cloud pilot TLS admission | 2026-12-01]
+- PR #35 already merged and verified 7/7 (46695285439); PR #36 reviewed and merged after 7/7 (46700001459), main d4c6cf8a6b52ab6ec8809dc309cdb68421c54ccd.
+- Bound accepted raw sockets before handshake; dedicated bounded connection pool, monotonic handshake budget, TLS 1.2 minimum, no cleartext fallback, close on rejection/worker exit, terminal drain. Add five tests including real TLS over local socketpair, overload/stalled handshake, cleartext and submission failure. No listener, automatic remote access, Supabase writes, credentials or activation. Supervisor and trusted certificate provisioning still required. CI pending.
