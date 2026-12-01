@@ -43,3 +43,11 @@ jobs:
           /usr/bin/python3 -c 'import psycopg; print("psycopg", psycopg.__version__)'
           TIMEFORMAT='CI_TIMING cloud-total %3R seconds'
           time /usr/bin/python3 tests/ci_observe.py cloud bash tests/run_cloud_acceptance.sh /usr/bin/python3 --parallel
+      - name: Run isolated migration rehearsal and verify evidence
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:/usr/lib/postgresql/16/bin:$PATH"
+          export ALTAMAM_MIGRATION_PYTHON=/usr/bin/python3
+          java -version
+          kotlinc -version
+          bash tests/run_local_migration_acceptance.sh

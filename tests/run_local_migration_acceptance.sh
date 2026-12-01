@@ -7,13 +7,15 @@ if (( $# != 0 )); then
     exit 2
 fi
 umask 077
+python_bin="${ALTAMAM_MIGRATION_PYTHON:-python3}"
+export ALTAMAM_MIGRATION_PYTHON="$python_bin"
 # Always keep unsigned evidence outside the project; never upload it automatically.
 out=$(mktemp -d /tmp/altamam-migration-acceptance.XXXXXXXX)
 printf 'Local evidence directory: %s\n' "$out"
 trap 'rc=$?; printf "%s\n" "$rc" > "$out/exit-code.txt"' EXIT
-python3 tests/acceptance_source_evidence.py capture "$out/source.json"
+"$python_bin" tests/acceptance_source_evidence.py capture "$out/source.json"
 bash tests/run_migration_review_bridge.sh --postgres-rehearsal 2>&1 | tee "$out/migration.log"
-python3 - "$out" <<'PYLOG'
+"$python_bin" - "$out" <<'PYLOG'
 import sys
 from pathlib import Path
 sys.path.insert(0, 'tests')
@@ -25,5 +27,5 @@ except (OSError, ValueError):
 if not valid:
     sys.exit('FAIL: incomplete or contradictory migration rehearsal evidence')
 PYLOG
-python3 tests/acceptance_source_evidence.py verify "$out/source.json"
+"$python_bin" tests/acceptance_source_evidence.py verify "$out/source.json"
 printf '%s\n' 'PASS: local migration rehearsal evidence (unsigned, rollback only)'
