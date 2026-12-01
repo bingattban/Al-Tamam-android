@@ -2071,3 +2071,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 
 [Combined acceptance refresh | 2026-12-01]
 - PostgreSQL 17 compatibility PR #33 merged after seven successful jobs (46685825941). Refresh PR #34 against that base; retain both history sections and require fresh full PostgreSQL 16/17 and Android acceptance before merge. No new cloud changes.
+
+[Cloud pilot runtime lifecycle | 2026-12-01]
+- PR #34 merged after seven passing jobs (46689753759), including both PostgreSQL 16/17 acceptance and rehearsals. Merge 4c942daf7ef7f1dc9560af9630611243d671974c.
+- Compose the reviewed pilot connection factory, existing revocation journal/service and bounded host with explicit control-plane key refresh, fail-closed admission, terminal drain-before-close and no automatic retry. Five offline mock-based lifecycle tests. No listener, automatic key scheduler, deployment, SQL, live credential use or Supabase access. External hard control/worker deadlines, process supervision, TLS ingress, exact live role audit and managed staging verification remain mandatory; a failed revocation must be reconciled before restart. CI pending.
