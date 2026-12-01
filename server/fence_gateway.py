@@ -14,6 +14,8 @@ OVERRIDE = frozenset('original_session_id ticket_id status_id base_revision'.spl
 IDENTITY = COMMON - {'protocol', 'request_id', 'session_id'}
 NORMAL_SQL = 'select at_private.fence_attendance_operation(%s::uuid,%s::jsonb,%s::text,%s::uuid,%s::date,%s::bigint,%s::text,%s::text)'
 OVERRIDE_SQL = 'select at_private.fence_confirmed_override(%s::uuid,%s::jsonb,%s::text,%s::uuid,%s::uuid,%s::uuid,%s::date,%s::uuid,%s::bigint,%s::text)'
+RESTRICTED_NORMAL_SQL = NORMAL_SQL.replace('at_private.fence_attendance_operation','at_pilot_exec.fence_normal')
+RESTRICTED_OVERRIDE_SQL = OVERRIDE_SQL.replace('at_private.fence_confirmed_override','at_pilot_exec.fence_override').replace('%s::text)','%s::text,%s::bigint)')
 # The fence function holds the exact ticket row lock until commit.
 TICKET_SQL = ('select base_revision from at_private.attendance_edit_tickets '
               'where id=%s::uuid and organization_id=%s::uuid and actor_user_id=%s::uuid and session_id=%s::uuid')
@@ -114,7 +116,7 @@ def map_result(req, override, result):
     return data
 
 
-def settle(body, token, *, issuer, verify_jwt, connect):
+def settle(body, token, *, issuer, verify_jwt, connect, restricted_execution=False):
     """verify_jwt(token, issuer) MUST authenticate cryptographically and return
     verified claims or raise. connect() MUST return a fresh, private, non-autocommit
     PostgreSQL DB-API connection with JSONB decoded as dict. Never inject these
@@ -124,6 +126,8 @@ def settle(body, token, *, issuer, verify_jwt, connect):
     """
     connection = None
     try:
+        # Trusted composition only. Never select the backend from request data.
+        require(type(restricted_execution) is bool)
         req, override = parse_request(body)
         require(isinstance(issuer, str) and re.fullmatch(r'https://[A-Za-z0-9.-]+/auth/v1', issuer))
         require(isinstance(token, str) and 0 < len(token) <= 32768)
@@ -148,13 +152,20 @@ def settle(body, token, *, issuer, verify_jwt, connect):
             tail = (req['employee_id'], req['official_date'])
             expected = int(req['expected_revision'])
             if override:
-                cursor.execute(OVERRIDE_SQL, prefix + (req['ticket_id'], req['original_session_id']) + tail + (req['status_id'], expected, req['operation_id']))
+                args = prefix + (req['ticket_id'], req['original_session_id']) + tail + (req['status_id'], expected, req['operation_id'])
+                if restricted_execution:
+                    # Restricted wrapper checks the exact locked ticket base
+                    # before returning; no direct ticket table read by login.
+                    cursor.execute(RESTRICTED_OVERRIDE_SQL, args + (int(req['base_revision']),))
+                else:
+                    cursor.execute(OVERRIDE_SQL, args)
             else:
-                cursor.execute(NORMAL_SQL, prefix + tail + (expected, req['content_digest'], req['operation_id']))
+                cursor.execute(RESTRICTED_NORMAL_SQL if restricted_execution else NORMAL_SQL,
+                               prefix + tail + (expected, req['content_digest'], req['operation_id']))
             row = cursor.fetchone()
             require(row is not None and len(row) == 1)
             reply = map_result(req, override, row[0])
-            if override:
+            if override and not restricted_execution:
                 cursor.execute(TICKET_SQL, (req['ticket_id'], req['organization_id'], req['actor_user_id'], req['original_session_id']))
                 row = cursor.fetchone()
                 require(row is not None and len(row) == 1 and type(row[0]) is int and row[0] == int(req['base_revision']))
