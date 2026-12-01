@@ -12,6 +12,7 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
 import fence_gateway as gateway
+from crypto_jwk_fixtures import p256_jwk
 
 ISSUER = 'https://test.invalid/auth/v1'
 
@@ -132,7 +133,7 @@ def integration(connect):
     from cryptography.hazmat.primitives.asymmetric import ec
     from jwt_verifier import TrustedJwtVerifier
     signing_key = ec.generate_private_key(ec.SECP256R1())
-    jwk = dict(json.loads(jwt.algorithms.ECAlgorithm.to_jwk(signing_key.public_key())), kid='integration', alg='ES256')
+    jwk = p256_jwk(signing_key.public_key(), 'integration')
     verifier = TrustedJwtVerifier(ISSUER, {'keys': [jwk]})
 
     def settle(r, c, factory=connect, *, key=signing_key):
