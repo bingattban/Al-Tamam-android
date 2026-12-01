@@ -34,9 +34,16 @@ class BootstrapTests(unittest.TestCase):
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes',
                         '-keyout',str(key),'-out',str(cert),'-days','1',
                         '-subj','/CN=pilot.example','-addext','subjectAltName=DNS:pilot.example',
+                        '-addext','basicConstraints=critical,CA:FALSE'],
+                       check=True,capture_output=True,timeout=15)
+        ca=self.directory/'postgres-root.crt'
+        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes',
+                        '-keyout',str(self.directory/'fixture-ca.key'),'-out',str(ca),
+                        '-days','1','-subj','/CN=Fixture CA',
                         '-addext','basicConstraints=critical,CA:TRUE'],
                        check=True,capture_output=True,timeout=15)
-        self.write('postgres-root.crt',cert.read_bytes())
+        (self.directory/'fixture-ca.key').unlink()
+        ca.chmod(0o600)
         cert.chmod(0o600)
         key.chmod(0o600)
         self.config=dict(project_ref='x'*20, authority='pilot.example',port=8443,
@@ -69,6 +76,12 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse((self.directory/'database-password').exists())
         self.assertEqual(context.minimum_version.name,'TLSv1_2')
         self.assertFalse(list(self.directory.glob('pilot-tls-*')))
+
+    def test_pinned_valid_certificate_for_wrong_authority_is_rejected(self):
+        self.config['authority']='other.example'
+        self.save_config()
+        with self.assertRaises(self.boot.PilotConfigRejected):
+            self.load()
 
     def test_bad_config_rejected(self):
         original=dict(self.config)
