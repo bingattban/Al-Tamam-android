@@ -277,6 +277,7 @@ def pilot_role_screen(connect, connect_candidate):
 
 def pilot_privilege_inventory(connect, connect_candidate):
     from pilot_privilege_inventory import inventory_pilot_privileges
+    from pilot_privilege_review import compare_privileges
 
     # All changes below are fixtures in the mandatory disposable test cluster.
     # No real Supabase project or remote DSN can enter this function.
@@ -302,6 +303,41 @@ def pilot_privilege_inventory(connect, connect_candidate):
             ('routine','pilot_acl_probe','probe','','EXECUTE',False),
         }
         check(expected <= rows,'Effective grant inventory lost explicit/PUBLIC privileges')
+        # Exact review of the deliberately isolated fixture namespace only.
+        # The full project/host baseline must be independently reviewed.
+        approved = (
+            ('schema','pilot_acl_probe','pilot_acl_probe','','USAGE',False),
+            ('column','pilot_acl_probe','fixture','id','SELECT',False),
+            ('relation','pilot_acl_probe','fixture','','INSERT',False),
+            ('column','pilot_acl_probe','fixture','id','INSERT',False),
+            ('column','pilot_acl_probe','fixture','secret','INSERT',False),
+            ('sequence','pilot_acl_probe','seq','','USAGE',False),
+            ('routine','pilot_acl_probe','probe','','EXECUTE',False),
+        )
+        scoped = lambda data: tuple(row for row in data if row[1]=='pilot_acl_probe')
+        report = compare_privileges(scoped(rows),approved=approved)
+        check(not report.matches and
+              ('relation','pilot_acl_probe','fixture','','INSERT',True) in report.prohibited,
+              'Grant option was accepted by exact review')
+        with connect() as conn:
+            conn.execute('revoke grant option for insert on pilot_acl_probe.fixture from altamam_fence_gateway')
+        with connect_candidate() as conn:
+            narrowed=set(inventory_pilot_privileges(conn))
+        check(compare_privileges(scoped(narrowed),approved=approved).matches,
+              'Reviewed fixture grants did not match exactly')
+        with connect() as conn:
+            version=int(conn.execute('show server_version_num').fetchone()[0])
+            if version>=170000:
+                conn.execute('grant maintain on pilot_acl_probe.fixture to altamam_fence_gateway')
+        if version>=170000:
+            with connect_candidate() as conn:
+                widened=set(inventory_pilot_privileges(conn))
+            report=compare_privileges(scoped(widened),approved=approved)
+            check(not report.matches and
+                  ('relation','pilot_acl_probe','fixture','','MAINTAIN',False) in report.prohibited,
+                  'PostgreSQL 17 MAINTAIN was not rejected')
+            with connect() as conn:
+                conn.execute('revoke maintain on pilot_acl_probe.fixture from altamam_fence_gateway')
         check(('relation','pilot_acl_probe','fixture','','SELECT',False) not in rows and
               ('column','pilot_acl_probe','fixture','secret','SELECT',False) not in rows,
               'Column SELECT incorrectly widened to whole table')
@@ -311,6 +347,10 @@ def pilot_privilege_inventory(connect, connect_candidate):
             rows = set(inventory_pilot_privileges(conn))
         check(('routine','pilot_acl_probe','probe','','EXECUTE',False) not in rows,
               'Revoked PUBLIC execute still reported')
+        report=compare_privileges(scoped(rows),approved=approved)
+        check(not report.matches and
+              ('routine','pilot_acl_probe','probe','','EXECUTE',False) in report.missing,
+              'Missing required execution privilege was accepted')
     finally:
         with connect() as conn:
             conn.execute('drop schema pilot_acl_probe cascade')
