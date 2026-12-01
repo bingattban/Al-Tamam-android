@@ -2082,3 +2082,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot TLS admission | 2026-12-01]
 - PR #35 already merged and verified 7/7 (46695285439); PR #36 reviewed and merged after 7/7 (46700001459), main d4c6cf8a6b52ab6ec8809dc309cdb68421c54ccd.
 - Bound accepted raw sockets before handshake; dedicated bounded connection pool, monotonic handshake budget, TLS 1.2 minimum, no cleartext fallback, close on rejection/worker exit, terminal drain. Add five tests including real TLS over local socketpair, overload/stalled handshake, cleartext and submission failure. No listener, automatic remote access, Supabase writes, credentials or activation. Supervisor and trusted certificate provisioning still required. CI pending.
+
+[Cloud pilot listener lifecycle | 2026-12-01]
+- PR #37 verified 7/7 (46704696666) and merged at 36bd523bebfa895164ca17d6013783a4c92af1da; PostgreSQL 16 and 17 gates both passed.
+- Add explicit accept loop for operator-owned pre-bound TCP listener; require active runtime, dispatch to bounded TLS admission, stop accepts before draining TLS workers and then runtime, shared shutdown budget, no automatic restart. Five offline/local regressions including real TCP loopback TLS. No actual external deployment, certificates, credentials, Supabase access or schema changes. Supervisor and staging privilege validation still required. CI pending.
