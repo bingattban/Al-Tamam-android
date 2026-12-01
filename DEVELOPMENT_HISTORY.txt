@@ -2098,3 +2098,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot worker health | 2026-12-01]
 - PR #39 verified seven successful jobs (46714837276), including PG16/17 and corrected full-width P-256 fixtures; merged 7bd52c132877add02766eaa90542f0ec3bf6ed14.
 - Track worker age from admission to actual completion in both TLS and database pools; nonblocking liveness checks, require active runtime and live accept thread, withhold watchdog pulse on unhealthy/unknown observation. Add four local regression tests; no automatic refresh, restart, scheduler, live cloud operations or Supabase changes. Health is local liveness only, not full readiness. Trusted child control loop integration, deployment configuration and live permissions audit remain required. CI pending.
+
+[Cloud pilot foreground control loop | 2026-12-01]
+- PR #40 verified 7/7 including both PostgreSQL majors (46719330640); merged dad9c6d2e830ad75a476aecc7bb15dc0fb132e18.
+- Compose explicit foreground child loop: initial JWKS refresh before listener start; refresh at 60 seconds measured from attempt start against existing 120-second TTL; healthy watchdog pulses every 0.5 seconds; no request-triggered refresh, retry or restart. SIGTERM requests ordered shutdown. Nonzero exit on startup/refresh/listener/drain failure. Seven deterministic local tests. No actual bootstrap, credentials, external deployment, schema writes or Supabase calls. OS containment, certificate provisioning and live role validation remain mandatory. CI pending.
