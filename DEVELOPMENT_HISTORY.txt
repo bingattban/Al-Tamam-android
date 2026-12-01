@@ -2086,3 +2086,11 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot listener lifecycle | 2026-12-01]
 - PR #37 verified 7/7 (46704696666) and merged at 36bd523bebfa895164ca17d6013783a4c92af1da; PostgreSQL 16 and 17 gates both passed.
 - Add explicit accept loop for operator-owned pre-bound TCP listener; require active runtime, dispatch to bounded TLS admission, stop accepts before draining TLS workers and then runtime, shared shutdown budget, no automatic restart. Five offline/local regressions including real TCP loopback TLS. No actual external deployment, certificates, credentials, Supabase access or schema changes. Supervisor and staging privilege validation still required. CI pending.
+
+[Cloud pilot external supervision | 2026-12-01]
+- PR #38 verified all seven acceptance jobs including PG16 and PG17 (46708371080) and merged a99136f23072295ce0a5319b46a88d933a36f7a4.
+- Add explicit Linux child watchdog with dedicated pipe, bounded startup/heartbeat/shutdown deadlines, graceful SIGTERM followed by SIGKILL if necessary, no automatic restart or retry, and distinct uncertain termination status. Six offline subprocess regressions. Child must emit pulses only after health/worker-age checks; integration with actual runtime and OS containment remain required. No listener activation, live credentials, Supabase access or changes. CI pending.
+
+[Deterministic P-256 test fixture encoding | 2026-12-01]
+- Run 46712431829 failed in JwtVerifierTests.setUpClass after PostgreSQL gate passed; runner installed PyJWT 2.7.0-1ubuntu0.6. Upstream ECAlgorithm.to_jwk uses minimal unsigned-integer encoding, which can omit a leading zero byte in randomly generated P-256 coordinates. This is a plausible intermittent cause; exact failed key unavailable in logs.
+- Encode synthetic P-256 public coordinates as exactly 32 octets per RFC 7518 in all four EC to_jwk fixture call sites (mandatory crypto and isolated DB integration). Add deterministic leading-zero X and Y regression using disposable scalars 379 and 43, verify valid signed tokens and reject truncated encodings. Keep production verifier, all original assertions, workflows, protected files and acceptance gates unchanged. No Supabase changes. CI pending.

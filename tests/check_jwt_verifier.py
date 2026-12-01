@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'server'))
 from jwt_verifier import TrustedJwtVerifier, TokenRejected, RotatingJwtVerifier, MAX_JWKS_BYTES
 from verify_fence_gateway import g, request, result, DB
+from crypto_jwk_fixtures import p256_jwk
 from fence_gateway import GatewayRejected as ServiceGatewayRejected
 
 ISSUER = 'https://example.invalid/auth/v1'
@@ -21,7 +22,7 @@ class JwtVerifierTests(unittest.TestCase):
     def setUpClass(cls):
         cls.ec = ec.generate_private_key(ec.SECP256R1())
         cls.rsa = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        cls.ec_jwk = dict(json.loads(jwt.algorithms.ECAlgorithm.to_jwk(cls.ec.public_key())), kid='ec', alg='ES256')
+        cls.ec_jwk = p256_jwk(cls.ec.public_key(), 'ec')
         cls.rsa_jwk = dict(json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(cls.rsa.public_key())), kid='rsa', alg='RS256')
         cls.verifier = TrustedJwtVerifier(ISSUER, {'keys':[cls.ec_jwk, cls.rsa_jwk]})
 
@@ -32,6 +33,24 @@ class JwtVerifierTests(unittest.TestCase):
 
     def sign(self, claims=None, key=None, alg='ES256', **header):
         return jwt.encode(self.claims() if claims is None else claims, key or self.ec, algorithm=alg, headers={'kid':'ec', **header})
+
+    def test_full_width_p256_coordinates_and_truncated_rejection(self):
+        import base64
+        # Known disposable scalars exercise leading zero octets in both axes.
+        for scalar, axis in ((379, 'x'), (43, 'y')):
+            with self.subTest(axis=axis):
+                key = ec.derive_private_key(scalar, ec.SECP256R1())
+                jwk = p256_jwk(key.public_key(), 'leading-zero')
+                raw = base64.urlsafe_b64decode(jwk[axis] + '=')
+                self.assertEqual(len(raw), 32)
+                self.assertEqual(raw[0], 0)
+                verifier = TrustedJwtVerifier(ISSUER, {'keys':[jwk]})
+                claims = self.claims()
+                token = self.sign(claims, key, kid='leading-zero')
+                self.assertEqual(verifier(token, ISSUER), claims)
+                short = base64.urlsafe_b64encode(raw.lstrip(b'\x00')).decode('ascii').rstrip('=')
+                with self.assertRaises(TokenRejected):
+                    TrustedJwtVerifier(ISSUER, {'keys':[dict(jwk, **{axis:short})]})
 
     def test_real_es256_and_rs256_and_projection(self):
         for alg,kid,key in [('ES256','ec',self.ec),('RS256','rsa',self.rsa)]:
@@ -210,7 +229,7 @@ class HttpsJwksTests(unittest.TestCase):
         cls.tls_server.load_cert_chain(cert_file, key_file)
         cls.cert_file = cert_file
         cls.signing_key = ec.generate_private_key(ec.SECP256R1())
-        cls.jwks = json.dumps({'keys': [dict(json.loads(jwt.algorithms.ECAlgorithm.to_jwk(cls.signing_key.public_key())), kid='test', alg='ES256')]}).encode()
+        cls.jwks = json.dumps({'keys': [p256_jwk(cls.signing_key.public_key(), 'test')]}).encode()
 
     def fetch(self, wire, *, host=None, trust=True, source=None):
         import socket
@@ -365,7 +384,7 @@ class FenceServiceTests(unittest.TestCase):
         self.path = pathlib.Path(self.temp.name) / 'revoked.txt'
         RevocationJournal.initialize(self.path, self.ISSUER)
         self.key = ec.generate_private_key(ec.SECP256R1())
-        self.jwks = json.dumps({'keys':[dict(json.loads(jwt.algorithms.ECAlgorithm.to_jwk(self.key.public_key())), kid='service', alg='ES256')]}).encode()
+        self.jwks = json.dumps({'keys':[p256_jwk(self.key.public_key(), 'service')]}).encode()
         self.req = request()
         self.db = DB(result(self.req))
         self.connections = []
