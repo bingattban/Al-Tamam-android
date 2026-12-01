@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
 
@@ -46,7 +46,7 @@ class PilotConnectionTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.password = Mock(return_value='synthetic-only-password')
-        self.connection = Mock(autocommit=False, closed=False)
+        self.connection = MagicMock(autocommit=False, closed=False)
         self.cursor = self.connection.cursor.return_value.__enter__.return_value
         self.cursor.fetchone.side_effect = [(True,'TLSv1.3'), None, (ROLE,True,True,True,True,True,True), None]
         self.connector = Mock(return_value=self.connection)
@@ -77,6 +77,8 @@ class PilotConnectionTests(unittest.TestCase):
         self.connector.side_effect = connect
         self.assertIs(factory(), self.connection)
         self.assertFalse(paths[0].exists())
+        self.connection.cursor.return_value.__enter__.assert_called_once_with()
+        self.connection.cursor.return_value.__exit__.assert_called_once_with(None, None, None)
         self.connection.rollback.assert_called_once()
         self.connection.close.assert_not_called()
         self.connection.commit.assert_not_called()
