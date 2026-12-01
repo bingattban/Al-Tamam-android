@@ -114,7 +114,9 @@ class PostgresRehearsalRunnerTests(unittest.TestCase):
                       counts={t:len(v) for t,v in registry_fixture()['tables'].items()},
                       write_authorized=False, committed=False, plan_sha256=pin,
                       readback_verified=True, rollback_verified=True, attempts=2)
-        for failure in (None, 'wrong-state', 'unexpected-success', 'no-retry', 'drift'):
+        for failure in (None, 'wrong-state', 'unexpected-success', 'exhaustion-success',
+                        'exhaustion-wrong-state', 'exhaustion-no-retry', 'exhaustion-extra-retry',
+                        'no-retry', 'drift'):
             with self.subTest(failure=failure):
                 blocker = Mock()
                 cursor = blocker.cursor.return_value.__enter__ = Mock(return_value=Mock())
@@ -131,6 +133,18 @@ class PostgresRehearsalRunnerTests(unittest.TestCase):
                         raise err
                     self.assertEqual(kw['max_attempts'], 2)
                     blocker.rollback.assert_not_called()
+                    if len(calls) == 2:
+                        if failure != 'exhaustion-no-retry':
+                            kw['sleep'](0.25)
+                        blocker.rollback.assert_not_called()
+                        if failure == 'exhaustion-extra-retry':
+                            kw['sleep'](0.5)
+                        if failure == 'exhaustion-success':
+                            return report
+                        err = RuntimeError('persistent lock')
+                        err.sqlstate = '23514' if failure == 'exhaustion-wrong-state' else '55P03'
+                        raise err
+                    self.assertEqual(len(calls), 3)
                     if failure != 'no-retry':
                         kw['sleep'](0.25)
                     return report
@@ -140,8 +154,8 @@ class PostgresRehearsalRunnerTests(unittest.TestCase):
                     if failure is None:
                         result = exercise_contention(raw,pin,Path('/tmp/private-test'),Mock(),Mock(return_value=blocker))
                         self.assertEqual(result, dict(lock_timeout_rejected=True, contention_retry_verified=True,
-                                                      contention_baseline_unchanged=True))
-                        self.assertEqual(len(calls), 2)
+                                                      contention_baseline_unchanged=True, retry_budget_exhausted=True))
+                        self.assertEqual(len(calls), 3)
                     else:
                         with self.assertRaises(RuntimeError):
                             exercise_contention(raw,pin,Path('/tmp/private-test'),Mock(),Mock(return_value=blocker))
