@@ -275,6 +275,50 @@ def pilot_role_screen(connect, connect_candidate):
     print('PASS: pilot role direct login and privilege screening', flush=True)
 
 
+def pilot_privilege_inventory(connect, connect_candidate):
+    from pilot_privilege_inventory import inventory_pilot_privileges
+
+    # All changes below are fixtures in the mandatory disposable test cluster.
+    # No real Supabase project or remote DSN can enter this function.
+    with connect() as conn:
+        conn.execute('create role altamam_fence_gateway login noinherit')
+        conn.execute('create schema pilot_acl_probe')
+        conn.execute('create table pilot_acl_probe.fixture(id int, secret text)')
+        conn.execute('create sequence pilot_acl_probe.seq')
+        conn.execute("create function pilot_acl_probe.probe() returns int language sql as 'select 1'")
+        conn.execute('grant usage on schema pilot_acl_probe to altamam_fence_gateway')
+        conn.execute('grant select(id) on pilot_acl_probe.fixture to altamam_fence_gateway')
+        conn.execute('grant insert on pilot_acl_probe.fixture to altamam_fence_gateway with grant option')
+        conn.execute('grant usage on sequence pilot_acl_probe.seq to altamam_fence_gateway')
+        conn.execute('grant execute on function pilot_acl_probe.probe() to public')
+    try:
+        with connect_candidate() as conn:
+            rows = set(inventory_pilot_privileges(conn))
+        expected = {
+            ('schema','pilot_acl_probe','pilot_acl_probe','','USAGE',False),
+            ('column','pilot_acl_probe','fixture','id','SELECT',False),
+            ('relation','pilot_acl_probe','fixture','','INSERT',True),
+            ('sequence','pilot_acl_probe','seq','','USAGE',False),
+            ('routine','pilot_acl_probe','probe','','EXECUTE',False),
+        }
+        check(expected <= rows,'Effective grant inventory lost explicit/PUBLIC privileges')
+        check(('relation','pilot_acl_probe','fixture','','SELECT',False) not in rows and
+              ('column','pilot_acl_probe','fixture','secret','SELECT',False) not in rows,
+              'Column SELECT incorrectly widened to whole table')
+        with connect() as conn:
+            conn.execute('revoke execute on function pilot_acl_probe.probe() from public')
+        with connect_candidate() as conn:
+            rows = set(inventory_pilot_privileges(conn))
+        check(('routine','pilot_acl_probe','probe','','EXECUTE',False) not in rows,
+              'Revoked PUBLIC execute still reported')
+    finally:
+        with connect() as conn:
+            conn.execute('drop schema pilot_acl_probe cascade')
+            conn.execute('drop role altamam_fence_gateway')
+    print('PASS: effective pilot catalog privileges, column scope, grant option and PUBLIC revoke',flush=True)
+
+
+
 def main():
     check(len(sys.argv)==2 and os.geteuid()!=0,'Use isolated unprivileged runner')
     socket=private_socket(sys.argv[1])
@@ -283,6 +327,7 @@ def main():
     def connect(user='altamam_test'):
         return psycopg.connect(host=str(socket),port=55439,dbname='postgres',user=user,connect_timeout=5,options='-c statement_timeout=15000 -c lock_timeout=5000',autocommit=False)
     pilot_role_screen(connect, lambda: connect('altamam_fence_gateway'))
+    pilot_privilege_inventory(connect, lambda: connect('altamam_fence_gateway'))
     integration(connect)
 
 
