@@ -418,9 +418,10 @@ python3 server/cloud_pilot_bootstrap.py --check /var/lib/altamam-pilot
 لا تضعها في المستودع أو GitHub Secrets أو سجلات التشغيل.
 
 - pilot.json: مرجع المشروع المعتمد، اسم DNS للشهادة، منفذ محلي غير مميز،
-  وبصمات SHA-256 لشهادة PostgreSQL وشهادة HTTPS ومفتاحها.
+  وبصمات SHA-256 لشهادة PostgreSQL وشهادة HTTPS ومفتاحها وجذور الثقة الخاصة بـ HTTPS.
 - postgres-root.crt: شهادة CA من مصدر موثوق.
 - https-chain.pem وhttps-key.pem: شهادة ومفتاح HTTPS متطابقان.
+- https-root.pem: جذور ثقة HTTPS المعتمدة من مصدر مستقل، منفصلة عن شهادة PostgreSQL؛ لا تنسخ جذرا من السلسلة المقدمة دون تحقق مستقل من مصدره.
 - database-password: كلمة مرور الدور المحدود فقط، دون سطر جديد؛ تقرأ عند الاتصال وليس عند الفحص.
 - revoked.txt: سجل إلغاء المفاتيح المهيأ مسبقا وفق آلية RevocationJournal.initialize؛ لا ينشأ تلقائيا عند بدء التشغيل.
 
@@ -433,15 +434,18 @@ python3 server/cloud_pilot_bootstrap.py --check /var/lib/altamam-pilot
   "port": 8443,
   "ca_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "certificate_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-  "key_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  "key_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "https_ca_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 }
 ```
 
 يتحقق الفحص محليا من اسم DNS المطابق حرفيا لأحد أسماء SAN (دون wildcard أو CN fallback)،
 ومن فترة صلاحية جميع الشهادات المقدمة وفق ساعة المضيف، ويرفض شهادة CA كطرف خادم
 أو شهادة ذات استخدام موسع لا يسمح بمصادقة الخادم. هذا قيد احترازي للتجربة؛
-يجب ضبط ساعة المضيف. لا يثبت الفحص اكتمال سلسلة الثقة أو التوقيعات بينها أو عدم إلغائها،
-ولا صلاحية الحساب السحابي أو جاهزية المخطط أو سجل الإلغاء. يجب التحقق منها قبل التشغيل.
+يجب ضبط ساعة المضيف. يتحقق أيضا من مسار الثقة والتوقيعات والغرض الخادمي عبر مصافحة TLS
+داخل الذاكرة باستخدام جذور HTTPS المثبتة فقط، دون أي اتصال أو مخزن ثقة افتراضي.
+يجب التحقق مستقلا من مصدر الجذور وإلغاء الشهادات وثقة Android الفعلية؛ لا يثبت الفحص
+صلاحية الحساب السحابي أو جاهزية المخطط أو سجل الإلغاء. يجب التحقق منها قبل التشغيل.
 مكون run_reviewed_child يربط الاستماع محليا فقط (127.0.0.1)، ويحتاج تشغيله
 من عملية تحت إشراف Watchdog مع موصل PostgreSQL موثوق. لم يعتمد مسار
 الوصول الخارجي أو النشر أو التدقيق الفعلي لصلاحيات الدور بعد. لا يوجد أمر
