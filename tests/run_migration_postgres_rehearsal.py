@@ -245,6 +245,56 @@ def exercise_contention(raw, pin, socket, sql, connect):
             'contention_baseline_unchanged': True}
 
 
+def exercise_late_readback_mismatch(raw, pin, socket, sql):
+    """Inject a real row change inside the disposable transaction after full readback.
+    The test harness alone injects the fault; production rehearsal is unmodified.
+    """
+    from unittest.mock import patch
+    from migration_destination_read import reconcile
+    plan = parse_plan(raw, pin)
+    employee = plan['tables']['at_employees'][0]
+    replacement = 'Synthetic readback mismatch'
+    require(employee['full_name'] != replacement)
+    before = capture_baseline(sql)
+    observed = []
+    retries = []
+
+    def inject(cursor, organization, tables):
+        require(not observed and organization == plan['organization'])
+        counts = reconcile(cursor, organization, tables)
+        require(counts == {name: len(rows) for name, rows in plan['tables'].items()})
+        observed.append('full-readback')
+        cursor.execute(
+            'UPDATE public.at_employees SET full_name=%s WHERE organization_id=%s::uuid AND id=%s::uuid',
+            (replacement, organization, employee['id']))
+        require(cursor.rowcount == 1)
+        observed.append('row-changed')
+        try:
+            reconcile(cursor, organization, tables)
+        except DestinationRejected:
+            observed.append('mismatch-rejected')
+            raise
+        raise RuntimeError('modified destination passed reconciliation')
+
+    def no_retry(delay):
+        retries.append(delay)
+        raise RuntimeError('nontransient mismatch must never retry')
+
+    with patch('migration_destination_write.reconcile', side_effect=inject):
+        try:
+            rehearse_with_retry(raw, pin, database=DATABASE, socket_dir=str(socket),
+                                port=PORT, user=OWNER, max_attempts=3, sleep=no_retry)
+        except DestinationRejected as exc:
+            # Cleanup uncertainty is not evidence of a successful rollback.
+            require(type(exc) is DestinationRejected)
+        else:
+            raise RuntimeError('late readback mismatch accepted')
+    require(observed == ['full-readback', 'row-changed', 'mismatch-rejected'] and not retries)
+    require(capture_baseline(sql) == before)
+    return {'late_readback_mismatch_rejected': True, 'late_failure_no_retry': True,
+            'late_failure_baseline_unchanged': True}
+
+
 def run(command):
     sources = verify_plan()
     env, binaries = check_prerequisites(with_gateway=True)
@@ -272,8 +322,10 @@ def run(command):
             seed_other_organization(raw,pin,org,sql)
             import psycopg
             contention=exercise_contention(raw,pin,socket,sql,psycopg.connect)
+            late_failure=exercise_late_readback_mismatch(raw,pin,socket,sql)
             result=exercise(raw,pin,org,socket,sql)
             result.update(contention)
+            result.update(late_failure)
             result['other_organization_seeded']=True
         finally:
             if (data/'postmaster.pid').exists():

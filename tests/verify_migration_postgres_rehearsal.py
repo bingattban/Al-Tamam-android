@@ -11,7 +11,7 @@ from pathlib import Path
 from verify_migration_destination_rehearsal import fixture, encode, registry_fixture, connection, ORG
 from migration_destination_write import rehearse_with_retry, DestinationRejected, LOCKED_TABLES
 from migration_rehearsal_audit import audit_report
-from run_migration_postgres_rehearsal import exercise, exercise_contention, capture_baseline, seed_other_organization, DATABASE, OWNER, PORT
+from run_migration_postgres_rehearsal import exercise, exercise_contention, exercise_late_readback_mismatch, capture_baseline, seed_other_organization, DATABASE, OWNER, PORT
 from migration_destination_contract import COLUMNS
 
 
@@ -147,6 +147,48 @@ class PostgresRehearsalRunnerTests(unittest.TestCase):
                             exercise_contention(raw,pin,Path('/tmp/private-test'),Mock(),Mock(return_value=blocker))
                 blocker.rollback.assert_called_once_with()
                 blocker.close.assert_called_once_with()
+
+    def test_late_readback_requires_actual_fault_rejection_and_rollback(self):
+        from migration_destination_write import RehearsalCleanupFailed
+        from migration_destination_read import reconcile
+        raw, pin = encode(registry_fixture())
+        tables = registry_fixture()['tables']
+        counts = {name:len(rows) for name,rows in tables.items()}
+        for failure in (None, 'early-rejection', 'wrong-counts', 'no-update',
+                        'accepted-mismatch', 'cleanup-uncertain', 'retry', 'drift'):
+            with self.subTest(failure=failure):
+                cursor = Mock()
+                cursor.rowcount = 0 if failure == 'no-update' else 1
+                def attempt(*args, **kw):
+                    self.assertEqual(kw['max_attempts'],3)
+                    if failure == 'early-rejection':
+                        raise DestinationRejected('early')
+                    import migration_destination_write as writer
+                    try:
+                        writer.reconcile(cursor,ORG,tables)
+                    except DestinationRejected:
+                        if failure == 'cleanup-uncertain':
+                            raise RehearsalCleanupFailed('cleanup')
+                        if failure == 'retry':
+                            kw['sleep'](0.25)
+                        raise
+                    return {}
+                outcomes = [dict(counts, at_shifts=0) if failure == 'wrong-counts' else counts,
+                            counts if failure == 'accepted-mismatch' else DestinationRejected('mismatch')]
+                with patch('migration_destination_read.reconcile', side_effect=outcomes), \
+                     patch('run_migration_postgres_rehearsal.rehearse_with_retry', side_effect=attempt) as run_mock, \
+                     patch('run_migration_postgres_rehearsal.capture_baseline',
+                           side_effect=['original', 'changed' if failure == 'drift' else 'original']):
+                    if failure is None:
+                        result = exercise_late_readback_mismatch(raw,pin,Path('/tmp/private-test'),Mock())
+                        self.assertEqual(result, dict(late_readback_mismatch_rejected=True,
+                                                     late_failure_no_retry=True,
+                                                     late_failure_baseline_unchanged=True))
+                        cursor.execute.assert_called_once()
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            exercise_late_readback_mismatch(raw,pin,Path('/tmp/private-test'),Mock())
+                    run_mock.assert_called_once()
 
     def test_baseline_rejects_incomplete_output(self):
         good=self.baseline_output()
