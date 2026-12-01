@@ -2056,3 +2056,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 
 [PostgreSQL CI prerequisite repair | 2026-12-01]
 - Runs 46675023839 (PR32) and 46674639785 (main) failed downloading Ubuntu psycopg package (HTTP 503). Retry commit c25adebc8a4c4f16daff9489dd7983f1aaff8596 restored package installation in run 46678934588, but broke the protected command-prefix contract in verify_ci_overlap_contract.py. Restore actual install command prefix and append apt retry/timeout options after package names; no protected test changes. Add isolated shell regression for preinstalled path, transient failures, exhausted retries, update failure and final readiness failure. Full CI must pass before merge; no remote DB or Supabase changes.
+
+[Cloud host graceful drain | 2026-12-01]
+- PR #32 merged at 0d9fed81bd357dd6e7a4c794db4eddbed18d6735, all seven jobs successful in 46680440765.
+- Track actual outstanding futures independently of response timeouts; terminal drain stops admission and waits for completion with a bounded monotonic deadline. On false, keep service/journal open, escalate to supervisor; no claim of rollback or forced thread termination. Add five offline regressions for empty drain, timed-out active worker, submit/worker failure and invalid timeout. No live network, credentials, Supabase changes, SQL or app activation. Production ingress and process supervision still required.

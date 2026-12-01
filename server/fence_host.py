@@ -27,11 +27,19 @@ class FenceHost:
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix='fence')
         self._closed = False
+        self._drained = threading.Condition()
+        self._outstanding = 0
 
     def _finished(self, future):
         # Also releases a cancelled-before-start future. Never release merely
         # because a caller timed out, or submit another attempt automatically.
-        self._slots.release()
+        self._release_slot()
+
+    def _release_slot(self):
+        with self._drained:
+            self._slots.release()
+            self._outstanding -= 1
+            self._drained.notify_all()
 
     def request(self, *, method, target, headers, body):
         deadline = time.monotonic() + self._timeout
@@ -60,11 +68,13 @@ class FenceHost:
                 return reject(503)
             if not self._slots.acquire(blocking=False):
                 return reject(503)
+            with self._drained:
+                self._outstanding += 1
             try:
                 future = self._pool.submit(self._run, deadline, method, target,
                                            tuple(snapshot), body)
             except Exception:
-                self._slots.release()
+                self._release_slot()
                 return reject(503)
             future.add_done_callback(self._finished)
         try:
@@ -96,3 +106,20 @@ class FenceHost:
                 return
             self._closed = True
             self._pool.shutdown(wait=False, cancel_futures=True)
+
+    def drain(self, *, timeout_ms=30000):
+        """Stop admissions and wait for real worker completion within a budget.
+
+        False means outstanding work may still commit: keep the service and
+        journal open and escalate to an external supervisor. True permits
+        trusted control-plane resource closure, not a claim of transaction
+        success. This host cannot be reopened. No automatic retry.
+        """
+        if type(timeout_ms) is not int or not 0 <= timeout_ms <= 60000:
+            raise ValueError('invalid drain timeout')
+        deadline = time.monotonic() + timeout_ms / 1000
+        self.close()
+        with self._drained:
+            return self._drained.wait_for(
+                lambda: self._outstanding == 0,
+                timeout=max(0, deadline - time.monotonic()))
