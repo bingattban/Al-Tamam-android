@@ -2014,3 +2014,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Phase 131–132 follow-up | persistent lock retry budget]
 - PR #26 run 46609718566 passed all seven jobs and merged at 989e23a19795c8d5712d99735518e22c0d6f87a8.
 - Candidate holds the real disposable PostgreSQL lock throughout two attempts, requires one retry callback and final SQLSTATE 55P03 without releasing the blocker, then verifies normal bounded recovery and unchanged catalog/data baseline. Evidence requires retry_budget_exhausted; host regressions reject unexpected success, wrong SQLSTATE, missing or extra retries. No production writer or authorization changes. Runtime verification pending.
+
+[Phase 131–132 CI repair | Release dependency cache]
+- Run 46635951615: six of seven jobs succeeded, including isolated PostgreSQL and 16/16 device coverage; android-test-apk failed in unsigned Release compile-dependencies because AGP 9.3.1 could not resolve, even after the existing refresh. The successful android-build restored Gradle caches; the isolated final runner had no equivalent setup.
+- Restore the same SHA-pinned setup-gradle configuration before Release review, retaining non-main read-only cache, cold-cache comparison and excluded build-output cache. Extend existing static CI gate test to require identical cache policy, unconditional setup, and ordering. Keep mandatory Release review, all existing tests, checksum and publication gates; no dependency-version change or production migration. Full CI verification pending.
