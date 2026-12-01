@@ -22,6 +22,19 @@ class CiPublishGateTests(unittest.TestCase):
         self.assertIn('needs: android-build', final)
         self.assertIn('needs: [android-core, postgres-acceptance]', self.workflow.split('  android-build:\n',1)[1].split('  android-device:\n',1)[0])
         self.assertLess(final.index('ci_parallel_evidence.py aggregate'), final.index('bash tests/run_android_release_review.sh'))
+        # The final runner has its own Gradle home; use the identical pinned
+        # dependency-cache policy as the successful build runner.
+        build = self.workflow.split('  android-build:\n', 1)[1].split('  android-device:\n', 1)[0]
+        build_cache = build.split('      - name: Restore Gradle dependencies and wrapper\n', 1)[1].split('      - name:', 1)[0]
+        release_cache = final.split('      - name: Restore Gradle dependencies and wrapper for Release\n', 1)[1].split('      - name:', 1)[0]
+        self.assertEqual(release_cache, build_cache)
+        self.assertIn('uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3', release_cache)
+        self.assertIn("cache-read-only: ${{ github.ref != 'refs/heads/main' }}", release_cache)
+        self.assertIn('cache-disabled: ${{ inputs.cold_cache == true }}', release_cache)
+        self.assertIn('caches/build-cache-1', release_cache)
+        self.assertNotIn('if:', release_cache)
+        self.assertLess(final.index('ci_parallel_evidence.py aggregate'), final.index('Restore Gradle dependencies and wrapper for Release'))
+        self.assertLess(final.index('Restore Gradle dependencies and wrapper for Release'), final.index('bash tests/run_android_release_review.sh'))
         self.assertLess(final.index('bash tests/run_android_release_review.sh'), final.index('sha256sum -c SHA256SUMS.txt'))
         self.assertIn('needs: android-build', self.workflow.split('  android-device:\n', 1)[1].split('  android-test-apk:\n', 1)[0])
         self.assertIn('actions: read', final)
