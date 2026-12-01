@@ -89,6 +89,15 @@ class PilotRuntime:
             return reject(503)
         return self._host.request(method=method, target=target, headers=headers, body=body)
 
+    def workers_healthy(self, *, max_age_ms):
+        """Local liveness only; not proof of Auth freshness or DB connectivity."""
+        if not self._control.acquire(blocking=False):
+            return False
+        try:
+            return self.state == 'active' and self._host.workers_healthy(max_age_ms=max_age_ms)
+        finally:
+            self._control.release()
+
     def shutdown(self, *, timeout_ms=30000):
         """Terminal shutdown. False means keep the service lease open.
         Trusted control-plane calls must be supervised externally; this budget

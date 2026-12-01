@@ -29,14 +29,16 @@ class FenceHost:
         self._closed = False
         self._drained = threading.Condition()
         self._outstanding = 0
+        self._started = {}
 
-    def _finished(self, future):
+    def _finished(self, future, ticket):
         # Also releases a cancelled-before-start future. Never release merely
         # because a caller timed out, or submit another attempt automatically.
-        self._release_slot()
+        self._release_slot(ticket)
 
-    def _release_slot(self):
+    def _release_slot(self, ticket):
         with self._drained:
+            del self._started[ticket]
             self._slots.release()
             self._outstanding -= 1
             self._drained.notify_all()
@@ -68,15 +70,17 @@ class FenceHost:
                 return reject(503)
             if not self._slots.acquire(blocking=False):
                 return reject(503)
+            ticket = object()
             with self._drained:
                 self._outstanding += 1
+                self._started[ticket] = time.monotonic()
             try:
                 future = self._pool.submit(self._run, deadline, method, target,
                                            tuple(snapshot), body)
             except Exception:
-                self._release_slot()
+                self._release_slot(ticket)
                 return reject(503)
-            future.add_done_callback(self._finished)
+            future.add_done_callback(lambda done: self._finished(done, ticket))
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -93,6 +97,19 @@ class FenceHost:
             return reject(503)
         return handle_request(self._service, method=method, target=target,
                               headers=headers, body=body)
+
+    def workers_healthy(self, *, max_age_ms):
+        """Nonblocking health snapshot; retain timed-out workers until completion."""
+        if type(max_age_ms) is not int or not 10 <= max_age_ms <= 120000:
+            return False
+        if not self._drained.acquire(blocking=False):
+            return False
+        try:
+            now = time.monotonic()
+            return (not self._closed and len(self._started) == self._outstanding and
+                    all(0 <= now-start < max_age_ms/1000 for start in self._started.values()))
+        finally:
+            self._drained.release()
 
     def close(self):
         """Stop admission, cancel work not started; running work retains slots.
