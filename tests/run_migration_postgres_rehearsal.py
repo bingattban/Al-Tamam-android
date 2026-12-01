@@ -198,6 +198,53 @@ def exercise(raw, pin, org, socket, sql):
             'write_authorized':False, 'deployment_authorized':False, 'phase_closed':False}
 
 
+def exercise_contention(raw, pin, socket, sql, connect):
+    """Actual lock contention on the isolated cluster; no commit or external endpoint."""
+    before = capture_baseline(sql)
+    options = dict(database=DATABASE, socket_dir=str(socket), port=PORT, user=OWNER)
+    blocker = connect(dbname=DATABASE, host=str(socket), port=PORT, user=OWNER,
+                      connect_timeout=5, autocommit=False)
+    released = False
+    delays = []
+
+    def release():
+        nonlocal released
+        if not released:
+            try:
+                blocker.rollback()
+            finally:
+                blocker.close()
+                released = True
+
+    def after_timeout(delay):
+        # Release only after the retry policy observed a transient SQLSTATE.
+        require(delay == 0.25 and not delays and not released)
+        delays.append(delay)
+        release()
+
+    try:
+        with blocker.cursor() as cursor:
+            cursor.execute("SET LOCAL statement_timeout = '15s'")
+            cursor.execute("SET LOCAL lock_timeout = '5s'")
+            cursor.execute("LOCK TABLE public.at_organizations IN ACCESS EXCLUSIVE MODE")
+        # The default one-attempt path must propagate a genuine lock timeout.
+        try:
+            rehearse_with_retry(raw, pin, max_attempts=1, **options)
+        except Exception as exc:
+            require(getattr(exc, 'sqlstate', None) == '55P03')
+        else:
+            raise RuntimeError('locked destination was accepted')
+        # Still locked: one further failure must trigger exactly one bounded retry.
+        report = rehearse_with_retry(raw, pin, max_attempts=2, sleep=after_timeout, **options)
+        require(released and delays == [0.25] and report['attempts'] == 2)
+        require(audit_report(raw, pin, report)['report_consistent'])
+    finally:
+        release()
+    require(capture_baseline(sql) == before)
+    return {'lock_timeout_rejected': True, 'contention_retry_verified': True,
+            'contention_baseline_unchanged': True}
+
+
 def run(command):
     sources = verify_plan()
     env, binaries = check_prerequisites(with_gateway=True)
@@ -223,7 +270,10 @@ def run(command):
                 sql(input=source.content)
             sql(input=f"insert into auth.users(id) values ('{actor}');\ninsert into public.at_organizations(id,name,active) values ('{org}','Synthetic rehearsal',false);",text=True)
             seed_other_organization(raw,pin,org,sql)
+            import psycopg
+            contention=exercise_contention(raw,pin,socket,sql,psycopg.connect)
             result=exercise(raw,pin,org,socket,sql)
+            result.update(contention)
             result['other_organization_seeded']=True
         finally:
             if (data/'postmaster.pid').exists():

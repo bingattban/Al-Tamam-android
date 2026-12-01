@@ -72,7 +72,8 @@ MIGRATION_MARKERS = (
 )
 MIGRATION_TRUE = ('constraint_failure_rolled_back', 'active_target_rejected',
                   'full_row_baseline_unchanged', 'catalog_baseline_unchanged',
-                  'nonempty_target_rejected', 'operational_history_rejected', 'other_organization_seeded')
+                  'nonempty_target_rejected', 'operational_history_rejected', 'other_organization_seeded',
+                  'lock_timeout_rejected', 'contention_retry_verified', 'contention_baseline_unchanged')
 MIGRATION_FALSE = ('write_authorized', 'deployment_authorized', 'phase_closed')
 
 

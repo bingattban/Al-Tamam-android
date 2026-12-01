@@ -11,7 +11,7 @@ from pathlib import Path
 from verify_migration_destination_rehearsal import fixture, encode, registry_fixture, connection, ORG
 from migration_destination_write import rehearse_with_retry, DestinationRejected, LOCKED_TABLES
 from migration_rehearsal_audit import audit_report
-from run_migration_postgres_rehearsal import exercise, capture_baseline, seed_other_organization, DATABASE, OWNER, PORT
+from run_migration_postgres_rehearsal import exercise, exercise_contention, capture_baseline, seed_other_organization, DATABASE, OWNER, PORT
 from migration_destination_contract import COLUMNS
 
 
@@ -107,6 +107,46 @@ class PostgresRehearsalRunnerTests(unittest.TestCase):
     def test_integrated_runner_rejects_drift_or_wrong_failure(self):
         for options in ({'drift':True},{'catalog_drift':True},{'accept_active':True},{'accept_nonempty':True},{'accept_operational':True},{'wrong_constraint':True},{'wrong_constraint_name':True}):
             with self.subTest(options=options), self.assertRaises(RuntimeError): self._exercise(**options)
+
+    def test_contention_requires_real_timeout_two_attempts_and_unchanged_baseline(self):
+        raw, pin = encode(registry_fixture())
+        report = dict(mode='rollback-only-rehearsal',
+                      counts={t:len(v) for t,v in registry_fixture()['tables'].items()},
+                      write_authorized=False, committed=False, plan_sha256=pin,
+                      readback_verified=True, rollback_verified=True, attempts=2)
+        for failure in (None, 'wrong-state', 'unexpected-success', 'no-retry', 'drift'):
+            with self.subTest(failure=failure):
+                blocker = Mock()
+                cursor = blocker.cursor.return_value.__enter__ = Mock(return_value=Mock())
+                blocker.cursor.return_value.__exit__ = Mock(return_value=False)
+                calls = []
+                def attempt(*args, **kw):
+                    calls.append(kw)
+                    if len(calls) == 1:
+                        self.assertEqual(kw['max_attempts'], 1)
+                        if failure == 'unexpected-success':
+                            return report
+                        err = RuntimeError('lock')
+                        err.sqlstate = '23514' if failure == 'wrong-state' else '55P03'
+                        raise err
+                    self.assertEqual(kw['max_attempts'], 2)
+                    blocker.rollback.assert_not_called()
+                    if failure != 'no-retry':
+                        kw['sleep'](0.25)
+                    return report
+                with patch('run_migration_postgres_rehearsal.rehearse_with_retry', side_effect=attempt), \
+                     patch('run_migration_postgres_rehearsal.capture_baseline',
+                           side_effect=['original', 'changed' if failure == 'drift' else 'original']):
+                    if failure is None:
+                        result = exercise_contention(raw,pin,Path('/tmp/private-test'),Mock(),Mock(return_value=blocker))
+                        self.assertEqual(result, dict(lock_timeout_rejected=True, contention_retry_verified=True,
+                                                      contention_baseline_unchanged=True))
+                        self.assertEqual(len(calls), 2)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            exercise_contention(raw,pin,Path('/tmp/private-test'),Mock(),Mock(return_value=blocker))
+                blocker.rollback.assert_called_once_with()
+                blocker.close.assert_called_once_with()
 
     def test_baseline_rejects_incomplete_output(self):
         good=self.baseline_output()
