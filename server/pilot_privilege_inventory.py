@@ -3,14 +3,15 @@
 This is evidence for review, NOT a grant manifest or readiness decision.
 Includes effective PUBLIC grants and grant options, even where schema USAGE
 is absent. System schemas, extension/system internals, RLS policy semantics,
-function bodies/dependencies, type/server/language privileges and PG17 MAINTAIN
+function bodies/dependencies and type/server/language privileges
 are outside this inventory and require separate review. No application rows,
 credentials, SQL writes, live activation or network establishment.
 """
 from cloud_pilot_plan import PilotConfigRejected, require, screen_pilot_role
 
 MAX_ROWS = 10000
-# These privilege names are common to PostgreSQL 16 and 17.
+# MAINTAIN exists only on PostgreSQL 17+; the CASE branches below never
+# ask the PostgreSQL 16 privilege parser about that privilege.
 # All catalog references qualified; no dynamic identifiers or client input.
 INVENTORY_SQL = """
 with ns as (
@@ -34,10 +35,12 @@ with ns as (
     from ns n cross join (values ('USAGE'),('CREATE')) p(priv)
     union all
     select 'relation',r.schema_name,r.name,'',p.priv,
-           pg_catalog.has_table_privilege(current_user,r.oid,p.priv),
-           pg_catalog.has_table_privilege(current_user,r.oid,p.priv||' WITH GRANT OPTION')
+           case when p.priv='MAINTAIN' and pg_catalog.current_setting('server_version_num')::int < 170000
+                then false else pg_catalog.has_table_privilege(current_user,r.oid,p.priv) end,
+           case when p.priv='MAINTAIN' and pg_catalog.current_setting('server_version_num')::int < 170000
+                then false else pg_catalog.has_table_privilege(current_user,r.oid,p.priv||' WITH GRANT OPTION') end
     from rel r cross join (values ('SELECT'),('INSERT'),('UPDATE'),('DELETE'),
-        ('TRUNCATE'),('REFERENCES'),('TRIGGER')) p(priv)
+        ('TRUNCATE'),('REFERENCES'),('TRIGGER'),('MAINTAIN')) p(priv)
     where r.relkind <> 'S'
     union all
     select 'column',r.schema_name,r.name,a.attname::text,p.priv,
@@ -68,7 +71,7 @@ limit 10001
 KINDS = {
     'database': frozenset(('CONNECT','CREATE','TEMPORARY')),
     'schema': frozenset(('USAGE','CREATE')),
-    'relation': frozenset(('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER')),
+    'relation': frozenset(('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN')),
     'column': frozenset(('SELECT','INSERT','UPDATE','REFERENCES')),
     'sequence': frozenset(('USAGE','SELECT','UPDATE')),
     'routine': frozenset(('EXECUTE',)),
