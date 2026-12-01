@@ -2010,3 +2010,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Phase 130–132 follow-up | late readback mismatch rollback]
 - PR #25 run 46602163616 passed all seven jobs and real lock contention/retry acceptance; merged at 67f73e939ea64c5995567572f2721caa5837fbf8. No production authorization.
 - Candidate adds a real transactional synthetic employee-name mutation after successful full 30-table reconciliation. Independently reread and reject the mismatch, require exact nontransient rejection (not cleanup uncertainty), zero retry callbacks and identical full row/catalog baseline after rollback. All three new flags mandatory in the evidence reviewer. Host regression verifies early failure, wrong counts, missing update, accepted mismatch, uncertain cleanup, retry and baseline drift are not accepted. Fault injection is test-only; no changes to production writer or authorization. Runtime verification pending.
+
+[Phase 131–132 follow-up | persistent lock retry budget]
+- PR #26 run 46609718566 passed all seven jobs and merged at 989e23a19795c8d5712d99735518e22c0d6f87a8.
+- Candidate holds the real disposable PostgreSQL lock throughout two attempts, requires one retry callback and final SQLSTATE 55P03 without releasing the blocker, then verifies normal bounded recovery and unchanged catalog/data baseline. Evidence requires retry_budget_exhausted; host regressions reject unexpected success, wrong SQLSTATE, missing or extra retries. No production writer or authorization changes. Runtime verification pending.
