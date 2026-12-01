@@ -1,0 +1,61 @@
+name: Al-Tamam Official Signed Release
+on:
+  workflow_run:
+    workflows: [Al-Tamam Integration and Test APK]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  signed-release:
+    # Never sign PRs, forks, dispatches, failed runs, or an outdated main commit.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/android-acceptance.yml' &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Verify accepted source and prepare SDK
+        env:
+          ACCEPTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$ACCEPTED_SHA"
+          test "$ACCEPTED_SHA" = "$GITHUB_SHA"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash tests/prepare_android_sdk.sh --build-only
+          python3 tests/check_build_integrity.py wrapper
+      - name: Restore trusted main Gradle dependencies without writing cache
+        uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
+        with:
+          cache-read-only: true
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
+      - name: Build and verify official APK and AAB
+        env:
+          ACCEPTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash tests/build_official_signed_release.sh
+      - name: Upload verified signed release only
+        if: ${{ success() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Al-Tamam-Android-official-signed-release
+          path: ${{ runner.temp }}/altamam-official-release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

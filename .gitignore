@@ -88,6 +88,7 @@ lint/tmp/
 
 # Secrets used only for local release signing and environment configuration
 release.properties
+keystore.properties
 .env
 .env.*
 !.env.example
