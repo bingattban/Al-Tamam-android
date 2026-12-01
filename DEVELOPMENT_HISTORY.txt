@@ -2106,3 +2106,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot secure local bootstrap | 2026-12-01]
 - PR #41 verified all seven jobs (46723950461), PG16/17 included; merged a49d7a5a38a781ed33a3eccf2fc0acacb55f3a5b.
 - Add strict private config/CA/TLS keypair validation with digest-pinned local snapshots, deferred private password file, loopback-only explicit child composition, offline --check CLI and Arabic provisioning guide. Six local regression tests. No live CLI, credentials committed, cloud calls, deployment or database changes. Certificate hostname/expiry validation, live privileges, OS containment and actual external routing remain required. CI pending.
+
+[Bootstrap documentation layout correction | 2026-12-01]
+- Run 46729450046 failed the same protected source-package document allowlist check in Android Core and PostgreSQL acceptance (1264 tests each, one failure each; PostgreSQL sub-gate exit 0). Extra standalone server/PILOT_LOCAL_BOOTSTRAP_AR.md was introduced by this PR.
+- Preserve the complete bootstrap guide as a subsection of existing server/CLOUD_SETUP_AR.md and remove only the redundant newly introduced document. Verify projected Git tree contains precisely the two allowed Markdown files. No code, protected tests, inventory, workflow, schema or cloud changes. Fresh full CI required before merge.
