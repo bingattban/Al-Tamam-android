@@ -90,6 +90,80 @@ class TransactionPolicyProbe:
         self.connection.rollback()
         self.checked = True
 
+def direct_role_boundary(connect, normal, claims, settle, rejected, fence_count):
+    """Exercise the actual schema under a fresh NOINHERIT/NOBYPASSRLS login.
+
+    Only disposable PostgreSQL fixtures are modified. Do not mistake the
+    existing owner's successful operation for a limited-login acceptance.
+    No broad table write grants, role membership or SECURITY DEFINER changes.
+    """
+    from cloud_pilot_plan import screen_pilot_role
+    role='altamam_fence_gateway'
+    functions=(
+        'at_private.fence_attendance_operation(uuid,jsonb,text,uuid,date,bigint,text,text)',
+        'at_private.fence_confirmed_override(uuid,jsonb,text,uuid,uuid,uuid,date,uuid,bigint,text)',
+    )
+    def candidate():
+        return connect(role)
+
+    def denied(sql, args=()):
+        with candidate() as conn:
+            try:
+                conn.execute(sql,args)
+            except Exception as exc:
+                check(getattr(exc,'sqlstate',None)=='42501','Expected insufficient privilege')
+                conn.rollback()
+            else:
+                raise RuntimeError('Limited login unexpectedly permitted operation')
+
+    with connect() as conn:
+        conn.execute('create role altamam_fence_gateway login noinherit nosuperuser nocreatedb nocreaterole noreplication nobypassrls')
+    try:
+        with candidate() as conn, conn.cursor() as cur:
+            screen_pilot_role(cur)
+        check(fence_count(normal)==0,'Expected unprocessed fence')
+        rejected(normal,claims,candidate)
+        check(fence_count(normal)==0,'Unprovisioned login wrote fence')
+        with connect() as conn:
+            conn.execute('grant usage on schema at_private to altamam_fence_gateway')
+            for function in functions:
+                conn.execute('grant execute on function '+function+' to altamam_fence_gateway')
+        # EXECUTE alone cannot supply the privileges required by nested
+        # SECURITY INVOKER routines. Capture the real SQLSTATE as evidence.
+        args=(normal['organization_id'],json.dumps(claims),ISSUER,normal['employee_id'],
+              normal['official_date'],int(normal['expected_revision']),
+              normal['content_digest'],normal['operation_id'])
+        denied(gateway.NORMAL_SQL,args)
+        rejected(normal,claims,candidate)
+        check(fence_count(normal)==0,'Entry-point-only grant wrote fence')
+        with connect() as conn:
+            conn.execute('grant select on public.at_organizations to altamam_fence_gateway')
+            conn.execute('grant select on at_private.attendance_operation_fences to altamam_fence_gateway')
+        # SELECT is not enough for the table and row locks used by the
+        # invoker path. Never solve this by broadening the login blindly.
+        denied('lock table public.at_organizations in share mode nowait')
+        denied('select id from public.at_organizations for share nowait')
+        denied('delete from at_private.attendance_operation_fences where false')
+        denied('update public.at_organizations set name=name where false')
+        # The owner can write valid evidence; the direct login still cannot
+        # read it through the private table without an applicable RLS policy.
+        check(settle(normal,claims)['result']=='fenced' and fence_count(normal)==1,
+              'Owner reference operation failed')
+        with candidate() as conn:
+            count=conn.execute('select count(*) from at_private.attendance_operation_fences where organization_id=%s and actor_user_id=%s and operation_id=%s',
+                               (normal['organization_id'],normal['actor_user_id'],normal['operation_id'])).fetchone()[0]
+            check(count==0,'Private fence rows exposed despite RLS')
+        rejected(normal,claims,candidate)
+        check(fence_count(normal)==1,'Rejected replay changed durable evidence')
+    finally:
+        with connect() as conn:
+            # Drop only the synthetic role and its fixture grants. No schema
+            # object ownership was granted and no existing ACL was replaced.
+            conn.execute('drop owned by altamam_fence_gateway')
+            conn.execute('drop role altamam_fence_gateway')
+    print('PASS: actual fence schema direct-login denial, lock privilege gap and private RLS isolation',flush=True)
+
+
 def integration(connect):
     org, shift, actor, admin, supervisor, sid, admin_sid, supervisor_sid, employee, other, present, absent = [str(uuid4()) for _ in range(12)]
 
@@ -159,6 +233,11 @@ def integration(connect):
         if expected is not None:
             sql+=',%s::bigint'; args+=(expected,)
         return query(sql+')', args)[0]
+
+    # Separate synthetic fence for the limited-login boundary. Do not alter the
+    # original normal/override/commit-failure fixtures or their assertions.
+    direct_role_boundary(connect,request(root_claims,other,absent,0),
+                         root_claims,settle,rejected,fence_count)
 
     # Ordinary cancellation: actual rollback on deferred COMMIT error, then durable fence.
     normal = request(root_claims,employee,absent,0)
