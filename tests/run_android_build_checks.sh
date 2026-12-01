@@ -10,6 +10,7 @@ case "$1" in
     normal|release) probe=false ;;
     *) usage ;;
 esac
+build_mode=$1
 args=(--console=plain)
 cc_mode=false
 reuse_mode=false
@@ -151,8 +152,22 @@ run() {
         printf 'PASS: %s\n' "$label"
         return 0
     else
-        # Retry only initial CI dependency configuration, never a test, lint,
-        # assembly, unresolved dependency report or explicitly offline build.
+        # Only the exact external Maven rate-limit during Release Compose mapping
+        # can retry assembly. Keep the same pinned dependencies and all gates.
+        if [[ "$build_mode" == release && "$label" == assemble && "$attempt" -lt 3 &&
+              "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true &&
+              " ${args[*]} " != *" --offline "* ]] &&
+           grep -Fq "Execution failed for task ':app:produceReleaseComposeMapping'" "$log_dir/$label-attempt-$attempt.log" &&
+           grep -Fq 'Could not resolve all files for configuration' "$log_dir/$label-attempt-$attempt.log" &&
+           grep -Eq "Could not (HEAD|GET) 'https://repo\\.maven\\.apache\\.org/maven2/[^']+'\\. Received status code 429 from server" "$log_dir/$label-attempt-$attempt.log"; then
+            delay=$((30 * attempt))
+            printf 'CI_RECOVERY: Release Maven HTTP 429; retry %s/2 after %ss (same pinned inputs).\n' "$attempt" "$delay" >&2
+            sleep "$delay" || return 1
+            attempt=$((attempt + 1))
+            continue
+        fi
+        # Existing initial CI plugin-resolution recovery; never refresh after
+        # test, lint, assembly, unresolved dependency report or offline failure.
         if [[ "$attempt" == 1 && "$label" == compile-dependencies &&
               "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true &&
               " ${args[*]} " != *" --offline "* ]] &&
