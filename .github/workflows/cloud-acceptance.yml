@@ -61,3 +61,50 @@ jobs:
           java -version
           kotlinc -version
           bash tests/run_local_migration_acceptance.sh
+      - name: Verify PostgreSQL 17 staging compatibility prerequisites
+        run: |
+          TIMEFORMAT='CI_TIMING postgres17-prerequisites %3R seconds'
+          pg17_ready() {
+            local tool
+            for tool in postgres initdb pg_ctl psql; do
+              [[ -x "/usr/lib/postgresql/17/bin/$tool" ]] || return 1
+              "/usr/lib/postgresql/17/bin/$tool" --version | grep -Eq '\(PostgreSQL\) 17\.' || return 1
+            done
+            /usr/bin/python3 -c 'import psycopg, jwt, cryptography; assert psycopg.__version__.split(".")[0] == "3"'
+          }
+          if pg17_ready; then
+            echo 'CI_PREREQUISITES: PostgreSQL 17 and Python dependencies verified'
+          else
+            time sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+            for attempt in 1 2 3; do
+              if time sudo apt-get install -y --no-install-recommends postgresql-17 -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30; then
+                break
+              fi
+              if [[ "$attempt" == 3 ]]; then
+                exit 1
+              fi
+              sleep "$((attempt * 10))"
+            done
+            pg17_ready
+          fi
+      - name: Run full isolated PostgreSQL 17 compatibility acceptance
+        run: |
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          for tool in postgres initdb pg_ctl psql; do
+            test "$(command -v "$tool")" = "/usr/lib/postgresql/17/bin/$tool"
+            "$tool" --version | grep -E '\(PostgreSQL\) 17\.'
+          done
+          TIMEFORMAT='CI_TIMING cloud-pg17-total %3R seconds'
+          time /usr/bin/python3 tests/ci_observe.py cloud bash tests/run_cloud_acceptance.sh /usr/bin/python3 --parallel
+      - name: Run isolated migration rehearsal on PostgreSQL 17
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="/usr/lib/postgresql/17/bin:$JAVA_HOME/bin:$PATH"
+          export ALTAMAM_MIGRATION_PYTHON=/usr/bin/python3
+          for tool in postgres initdb pg_ctl psql; do
+            test "$(command -v "$tool")" = "/usr/lib/postgresql/17/bin/$tool"
+            "$tool" --version | grep -E '\(PostgreSQL\) 17\.'
+          done
+          java -version
+          kotlinc -version
+          bash tests/run_local_migration_acceptance.sh
