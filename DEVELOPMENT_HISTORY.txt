@@ -2034,3 +2034,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 
 [Integration of official signing with PR #27]
 - PR #27 merged after all seven acceptance jobs passed (run 46643110224); preserve both cumulative histories and retest signing configuration with the merged source before approval.
+
+[Cloud staging preparation | 2026-12-01]
+- PR #28 passed all seven integration jobs (46649901740) and merged at d77c9c6b352ef2ff88b757fc9a1d2a5843b6fd6f. Owner reports official signing succeeded; signing workflow artifact not independently fetched in this review.
+- Add a separate staging-preparation tool: verify all 11 pinned schema/fixture pairs, export only schema bytes in dependency order with SHA-256 manifest to a fresh private directory outside source, refuse overwrite or modified source. Optional explicitly selected staging project public JWKS GET uses existing strict HTTPS and gateway JWT verifier, no credential or database access. Tests cover exact bytes, excluded fixtures, tampering, unsafe paths and invalid key sets. No SQL execution, schema changes, app network activation or production authorization. Live staging verification requires a dedicated Al-Tamam project; all existing readiness requirements remain open. Full CI pending.
