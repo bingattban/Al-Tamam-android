@@ -23,9 +23,10 @@ from cloud_pilot_listener import PilotListener
 from cloud_pilot_child import run_signal_child
 from jwt_verifier import unique
 from pilot_certificate import verify_certificate_identity
+from pilot_tls_trust import verify_server_trust
 
 CONFIG_KEYS = frozenset(('project_ref', 'ca_sha256', 'authority', 'port',
-                         'certificate_sha256', 'key_sha256'))
+                         'certificate_sha256', 'key_sha256', 'https_ca_sha256'))
 
 
 def private_bytes(directory, name, limit):
@@ -75,7 +76,7 @@ def load_local(directory):
         config = json.loads(private_bytes(directory, 'pilot.json', 4096),
                             object_pairs_hook=unique)
         require(type(config) is dict and config.keys() == CONFIG_KEYS)
-        for field in ('ca_sha256', 'certificate_sha256', 'key_sha256'):
+        for field in ('ca_sha256', 'certificate_sha256', 'key_sha256', 'https_ca_sha256'):
             require(type(config[field]) is str and re.fullmatch(r'[0-9a-f]{64}', config[field]))
         authority = config['authority']
         require(type(authority) is str and len(authority) <= 253 and
@@ -87,6 +88,8 @@ def load_local(directory):
         key = private_bytes(directory, 'https-key.pem', 32768)
         require(hmac.compare_digest(hashlib.sha256(cert).hexdigest(), config['certificate_sha256']))
         require(hmac.compare_digest(hashlib.sha256(key).hexdigest(), config['key_sha256']))
+        roots = private_bytes(directory, 'https-root.pem', 131072)
+        require(hmac.compare_digest(hashlib.sha256(roots).hexdigest(), config['https_ca_sha256']))
         verify_certificate_identity(cert, authority)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -101,6 +104,7 @@ def load_local(directory):
                     stream.write(data)
             # Empty password prevents interactive prompting for encrypted keys.
             context.load_cert_chain(cert_path, key_path, password='')
+        verify_server_trust(context, authority, roots)
         return config, plan, context
     except Exception:
         raise PilotConfigRejected('pilot local configuration rejected') from None
@@ -109,8 +113,8 @@ def load_local(directory):
 def run_reviewed_child(directory, *, watchdog_fd, connector):
     """Explicit child composition for a separately reviewed supervisor launch.
 
-    Operator must first review the live role, certificate trust path and
-    revocation, containment and network route. This function never provisions the database.
+    Operator must first review the live role, HTTPS trust-anchor provenance,
+    certificate revocation and Android trust, containment and network route. This function never provisions the database.
     Bind only IPv4 loopback; external exposure is a separate operator decision.
     """
     runtime = sock = listener = None

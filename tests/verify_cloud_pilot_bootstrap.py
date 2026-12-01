@@ -31,25 +31,37 @@ class BootstrapTests(unittest.TestCase):
         self.addCleanup(self.env.stop)
         cert=self.directory/'https-chain.pem'
         key=self.directory/'https-key.pem'
-        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes',
-                        '-keyout',str(key),'-out',str(cert),'-days','1',
-                        '-subj','/CN=pilot.example','-addext','subjectAltName=DNS:pilot.example',
-                        '-addext','basicConstraints=critical,CA:FALSE'],
+        # Independent disposable roots: PostgreSQL trust must never implicitly
+        # authorize the HTTPS server. Sign a non-CA leaf under the HTTPS root.
+        for name in ('postgres-root.crt','https-root.pem'):
+            ca=self.directory/name
+            ca_key=self.directory/(name+'.key')
+            subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes',
+                            '-keyout',str(ca_key),'-out',str(ca),'-days','2',
+                            '-subj','/CN='+name,'-addext','basicConstraints=critical,CA:TRUE',
+                            '-addext','keyUsage=critical,keyCertSign,cRLSign'],
+                           check=True,capture_output=True,timeout=15)
+            ca.chmod(0o600)
+        csr=self.directory/'fixture.csr'
+        ext=self.directory/'fixture.ext'
+        ext.write_text('basicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:pilot.example\n'
+                       'extendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature,keyEncipherment\n')
+        subprocess.run(['openssl','req','-new','-newkey','rsa:2048','-nodes',
+                        '-keyout',str(key),'-out',str(csr),'-subj','/CN=pilot.example'],
                        check=True,capture_output=True,timeout=15)
-        ca=self.directory/'postgres-root.crt'
-        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes',
-                        '-keyout',str(self.directory/'fixture-ca.key'),'-out',str(ca),
-                        '-days','1','-subj','/CN=Fixture CA',
-                        '-addext','basicConstraints=critical,CA:TRUE'],
+        subprocess.run(['openssl','x509','-req','-in',str(csr),'-CA',str(self.directory/'https-root.pem'),
+                        '-CAkey',str(self.directory/'https-root.pem.key'),'-set_serial','1',
+                        '-out',str(cert),'-days','1','-sha256','-extfile',str(ext)],
                        check=True,capture_output=True,timeout=15)
-        (self.directory/'fixture-ca.key').unlink()
-        ca.chmod(0o600)
+        for name in ('postgres-root.crt.key','https-root.pem.key','fixture.csr','fixture.ext'):
+            (self.directory/name).unlink()
         cert.chmod(0o600)
         key.chmod(0o600)
         self.config=dict(project_ref='x'*20, authority='pilot.example',port=8443,
                          ca_sha256=self.digest('postgres-root.crt'),
                          certificate_sha256=self.digest('https-chain.pem'),
-                         key_sha256=self.digest('https-key.pem'))
+                         key_sha256=self.digest('https-key.pem'),
+                         https_ca_sha256=self.digest('https-root.pem'))
         self.save_config()
 
     def write(self,name,data):
@@ -68,7 +80,8 @@ class BootstrapTests(unittest.TestCase):
         return self.boot.load_local(str(self.directory))
 
     def test_local_check_without_network_or_password(self):
-        with patch('socket.create_connection',side_effect=AssertionError('no network')) as dial:
+        with patch('socket.create_connection',side_effect=AssertionError('no network')) as dial, \
+                patch('socket.socket',side_effect=AssertionError('no socket')):
             config,plan,context=self.load()
         dial.assert_not_called()
         self.assertEqual(config,self.config)
@@ -80,6 +93,23 @@ class BootstrapTests(unittest.TestCase):
     def test_pinned_valid_certificate_for_wrong_authority_is_rejected(self):
         self.config['authority']='other.example'
         self.save_config()
+        with self.assertRaises(self.boot.PilotConfigRejected):
+            self.load()
+
+    def test_independently_pinned_wrong_ca_is_rejected(self):
+        self.write('https-root.pem',(self.directory/'postgres-root.crt').read_bytes())
+        self.config['https_ca_sha256']=self.digest('https-root.pem')
+        self.save_config()
+        with self.assertRaises(self.boot.PilotConfigRejected):
+            self.load()
+
+    def test_https_root_digest_mismatch_and_missing_file_rejected(self):
+        root=self.directory/'https-root.pem'
+        original=root.read_bytes()
+        self.write('https-root.pem',original+b'\n')
+        with self.assertRaises(self.boot.PilotConfigRejected):
+            self.load()
+        root.unlink()
         with self.assertRaises(self.boot.PilotConfigRejected):
             self.load()
 
