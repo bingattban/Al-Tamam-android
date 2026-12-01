@@ -36,6 +36,7 @@ class TlsAdmission:
         self._condition = threading.Condition()
         self._capacity = workers
         self._active = 0
+        self._started = {}
         self._closed = False
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix='pilot-tls')
 
@@ -57,20 +58,24 @@ class TlsAdmission:
             if self._closed or self._active >= self._capacity:
                 self._close(sock)
                 return False
+            ticket = object()
             self._active += 1
+            self._started[ticket] = time.monotonic()
             try:
                 future = self._pool.submit(self._serve, sock, deadline)
             except Exception:
+                del self._started[ticket]
                 self._active -= 1
                 self._condition.notify_all()
                 self._close(sock)
                 return False
             # Condition uses an RLock, including callback on already-done future.
-            future.add_done_callback(self._finished)
+            future.add_done_callback(lambda done: self._finished(done, ticket))
             return True
 
-    def _finished(self, future):
+    def _finished(self, future, ticket):
         with self._condition:
+            del self._started[ticket]
             self._active -= 1
             self._condition.notify_all()
 
@@ -100,6 +105,19 @@ class TlsAdmission:
             if tls is not None:
                 self._close(tls)
             self._close(sock)
+
+    def workers_healthy(self, *, max_age_ms):
+        """Nonblocking snapshot of all admitted sockets, including handshakes."""
+        if type(max_age_ms) is not int or not 10 <= max_age_ms <= 120000:
+            return False
+        if not self._condition.acquire(blocking=False):
+            return False
+        try:
+            now = time.monotonic()
+            return (not self._closed and len(self._started) == self._active and
+                    all(0 <= now-start < max_age_ms/1000 for start in self._started.values()))
+        finally:
+            self._condition.release()
 
     def drain(self, *, timeout_ms=30000):
         """Stop admissions and wait for owned sockets to actually finish.

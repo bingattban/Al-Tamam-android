@@ -75,6 +75,18 @@ class PilotListener:
         """Accept loop failed; no automatic restart."""
         return self._failed
 
+    def workers_healthy(self, *, tls_max_age_ms, db_max_age_ms):
+        """Check local accept loop and both worker pools without network I/O."""
+        if not self._control.acquire(blocking=False):
+            return False
+        try:
+            return (not self._stop.is_set() and not self.failed and
+                    self._thread is not None and self._thread.is_alive() and
+                    self._admission.workers_healthy(max_age_ms=tls_max_age_ms) and
+                    self._runtime.workers_healthy(max_age_ms=db_max_age_ms))
+        finally:
+            self._control.release()
+
     def shutdown(self, *, timeout_ms=30000):
         """Stop accept loop, drain TLS, then drain runtime and close resources.
 
