@@ -358,6 +358,58 @@ def pilot_privilege_inventory(connect, connect_candidate):
     print('PASS: effective pilot catalog privileges, column scope, grant option and PUBLIC revoke',flush=True)
 
 
+def pilot_catalog_drift(connect, connect_candidate):
+    from pilot_catalog_review import inventory_catalog, verify_reviewed_catalog
+    from cloud_pilot_plan import PilotConfigRejected
+
+    schemas=('pilot_catalog_probe',)
+    with connect() as conn:
+        conn.execute('create role altamam_fence_gateway login noinherit')
+        conn.execute('create schema pilot_catalog_probe')
+        conn.execute('create table pilot_catalog_probe.fixture(id int)')
+        conn.execute('alter table pilot_catalog_probe.fixture enable row level security')
+        conn.execute('create policy fixture_read on pilot_catalog_probe.fixture for select to altamam_fence_gateway using (id=1)')
+        conn.execute("create function pilot_catalog_probe.probe() returns int language sql security invoker set search_path='' as 'select 1'")
+    try:
+        with connect_candidate() as conn:
+            baseline=inventory_catalog(conn,schemas=schemas)
+        # Fixture baseline only; never auto-approve a hosted catalog.
+        with connect_candidate() as conn:
+            check(verify_reviewed_catalog(conn,approved_sha256=baseline.sha256,schemas=schemas)==baseline,
+                  'Unchanged catalog did not match')
+        for change,restore in (
+            ('alter table pilot_catalog_probe.fixture disable row level security',
+             'alter table pilot_catalog_probe.fixture enable row level security'),
+            ('alter policy fixture_read on pilot_catalog_probe.fixture using (true)',
+             'alter policy fixture_read on pilot_catalog_probe.fixture using (id=1)'),
+            ('alter function pilot_catalog_probe.probe() security definer',
+             'alter function pilot_catalog_probe.probe() security invoker'),
+            ("create or replace function pilot_catalog_probe.probe() returns int language sql security invoker set search_path='' as 'select 2'",
+             "create or replace function pilot_catalog_probe.probe() returns int language sql security invoker set search_path='' as 'select 1'"),
+        ):
+            with connect() as conn:
+                conn.execute(change)
+            try:
+                with connect_candidate() as conn:
+                    try:
+                        verify_reviewed_catalog(conn,approved_sha256=baseline.sha256,schemas=schemas)
+                    except PilotConfigRejected:
+                        pass
+                    else:
+                        raise RuntimeError('Changed catalog was accepted')
+            finally:
+                with connect() as conn:
+                    conn.execute(restore)
+            with connect_candidate() as conn:
+                check(inventory_catalog(conn,schemas=schemas)==baseline,'Restored catalog mismatch')
+    finally:
+        with connect() as conn:
+            conn.execute('drop schema pilot_catalog_probe cascade')
+            conn.execute('drop role altamam_fence_gateway')
+    print('PASS: RLS policy and routine catalog drift detection',flush=True)
+
+
+
 
 def main():
     check(len(sys.argv)==2 and os.geteuid()!=0,'Use isolated unprivileged runner')
@@ -368,6 +420,7 @@ def main():
         return psycopg.connect(host=str(socket),port=55439,dbname='postgres',user=user,connect_timeout=5,options='-c statement_timeout=15000 -c lock_timeout=5000',autocommit=False)
     pilot_role_screen(connect, lambda: connect('altamam_fence_gateway'))
     pilot_privilege_inventory(connect, lambda: connect('altamam_fence_gateway'))
+    pilot_catalog_drift(connect, lambda: connect('altamam_fence_gateway'))
     integration(connect)
 
 
