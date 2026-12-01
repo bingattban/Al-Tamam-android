@@ -2021,3 +2021,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 
 [Phase 131–132 CI repair | preserve original acceptance inventory]
 - Run 46638529282 failed in both host suites: 1178/1179 Python tests passed; protected blob audit rejected the modified verify_ci_publish_gate.py before builds. Restore its exact effective approved blob e7257781777523e85f946202fbae8bc285813d6c. Move the additive Release cache assertions into tests/verify_ci_release_cache.py, discovered by the existing verify_*.py runner. Keep both protected inventories, final audit, all prior tests, and the mandatory Release cache fix unchanged. Full CI rerun required.
+
+[Phase 131–132 CI repair | Maven Release rate limit]
+- Run 46639350864: original inventory restored; six jobs passed including real isolated PostgreSQL and 16/16 device coverage. Release cache restore, dependencies, Kotlin and lint succeeded; assemble failed in produceReleaseComposeMapping due to Maven Central HTTP 429.
+- Add narrowly scoped online GitHub Actions Release-only recovery for that exact dependency failure: at most two retries with 30/60-second backoff, same pinned Gradle command, no refresh or weakened gate. Persistent failures and all unrelated errors still reject acceptance. Add independent fake-Gradle regression cases; no protected test edits, version changes or production migration. Full CI verification pending.
