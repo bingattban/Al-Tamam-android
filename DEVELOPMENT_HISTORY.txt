@@ -2170,3 +2170,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot dependency metadata review | 2026-12-03]
 - PR #56 exact head fbf82a37107c6bb14d70cefc068caca6d600651e passed 7/7 (47163752788), PG16/17 included; merged 11bc4e1eb5e1ba6a2c486350926b73bce5c3526b.
 - Add offline isolated Linux venv metadata comparison against independently digest-pinned canonical approval, required direct dependencies and exact full observed inventory, Python and OpenSSL versions. Five regression tests in existing hosting bundle suite; no package installation, network, database, Android, CI gate or deployment changes. Real dependency versions, wheel hashes, vulnerabilities, host verification and integration evidence remain outstanding. CI pending.
+
+[Cloud pilot wheelhouse integrity review | 2026-12-03]
+- PR #57 exact head f86b3e991cce9db64e19e3d41e07bc3d38a90895 passed 7/7 (47171295699), PG16/17 included; merged beb43b3c0ec3405390e483f3b5970a1a95e69b22.
+- Add offline bounded streaming SHA-256 verification of an exact independently approved wheelhouse inventory. Reject missing/extra files, duplicate distribution names, unsafe names, links, size/hash drift and malformed approvals. Five new regression tests use synthetic bytes; no wheel extraction, installation, external connection, database, Android or CI gate changes. Independent provenance, wheel compatibility, resolved dependency closure, vulnerability and installed environment review remain outstanding. CI pending.
