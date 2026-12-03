@@ -263,6 +263,7 @@ def integration(connect):
     check(proof['result']=='committed' and proof['revision']=='1' and fence_count(committed)==0,'Normal commit proof mismatch')
     # Two roles create real conflict tickets, admin commits one, root fences another.
     admin_ticket=ticket(admin_claims,other); root_ticket=ticket(root_claims,other)
+    restricted_root_ticket=ticket(root_claims,other)
     check(submit(sup_claims,ticket(sup_claims,other),present)['result']=='committed','Supervisor write failed')
     check(submit(admin_claims,admin_ticket,absent,1)['result']=='conflict','Admin review missing')
     check(submit(admin_claims,admin_ticket,absent,1)['result']=='committed','Admin override failed')
@@ -322,7 +323,9 @@ def integration(connect):
         sql_denied('select * from at_private.attendance_edit_tickets')
         sql_denied('select * from at_private.attendance_operation_fences')
         sql_denied('update public.at_organizations set name=name where false')
-        fresh=request(root_claims,other,absent,2)
+        # Reserve the other employee's absent/revision-2 operation for the
+        # new restricted override; use a distinct ordinary fence fixture.
+        fresh=request(root_claims,employee,present,1)
         check(fence_count(fresh)==0,'Restricted normal fixture already processed')
         check(scoped_settle(fresh,root_claims)['result']=='fenced' and fence_count(fresh)==1,
               'Restricted normal fence did not commit')
@@ -336,6 +339,48 @@ def integration(connect):
               'Restricted override replay unavailable')
         scoped_rejected(dict(cancel,base_revision='1'),root_claims)
         check(fence_count(cancel)==1,'Wrong base changed durable evidence')
+        # New override: distinct reviewed ticket and operation, never fenced
+        # by the owner path. The prior owner-only override tests remain intact.
+        review=submit(root_claims,restricted_root_ticket,absent)
+        check(review['result']=='conflict' and review['revision']==2 and review['can_override'] is True,
+              'Restricted fresh override review missing')
+        new_override=request(root_claims,other,absent,2,restricted_root_ticket,0)
+        check(fence_count(new_override)==0,'Fresh restricted override already processed')
+        # Base validation is inside the wrapper AFTER the tentative insert.
+        # Rejection must roll back that insert, not merely hide its response.
+        scoped_rejected(dict(new_override,base_revision='1'),root_claims)
+        check(fence_count(new_override)==0,'Wrong base leaked a restricted override fence')
+        wrong_actor=request(admin_claims,other,absent,2,restricted_root_ticket,0)
+        wrong_actor['original_session_id']=root_claims['session_id']
+        scoped_rejected(wrong_actor,admin_claims)
+        check(fence_count(wrong_actor)==0 and fence_count(new_override)==0,
+              'Foreign actor leaked restricted override evidence')
+        with connect() as blocker:
+            blocker.execute('lock table public.at_attendance in share row exclusive mode')
+            scoped_rejected(new_override,root_claims)
+            check(fence_count(new_override)==0,'Contended restricted override leaked fence')
+        failure=DeferredCommitFailure(limited())
+        try:
+            settle(new_override,root_claims,lambda:failure,restricted_execution=True)
+        except gateway.GatewayRejected:
+            check(failure.commit_sqlstate=='23505',
+                  'Restricted override did not reach deferred commit violation')
+        else:
+            raise RuntimeError('Restricted override emitted evidence after failed commit')
+        check(fence_count(new_override)==0,'Restricted override survived failed COMMIT')
+        check(scoped_settle(new_override,root_claims)['result']=='fenced' and fence_count(new_override)==1,
+              'Fresh restricted override did not durably commit')
+        check(scoped_settle(new_override,root_claims)['result']=='fenced' and fence_count(new_override)==1,
+              'Fresh restricted override replay duplicated fence')
+        try:
+            submit(root_claims,restricted_root_ticket,absent,2)
+        except Exception as exc:
+            check(getattr(exc,'sqlstate',None)=='23514' and 'attendance operation fenced' in str(exc),
+                  'Unexpected delayed restricted override error')
+        else:
+            raise RuntimeError('Delayed restricted override accepted')
+        check(query('select revision from public.at_attendance where organization_id=%s and employee_id=%s and official_date=%s',(org,other,day))[0]==2,
+              'Restricted override changed attendance')
         scoped_rejected(request(sup_claims,employee,absent,1),sup_claims)
         check(query('select count(*) from public.at_audit_logs where organization_id=%s',(org,))[0]==3,
               'Restricted gateway modified attendance audit')
