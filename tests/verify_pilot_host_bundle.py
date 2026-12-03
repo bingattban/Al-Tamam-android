@@ -24,6 +24,7 @@ import pilot_host_wheel_metadata_review as metadatareview
 import pilot_host_dependency_closure as closure
 import pilot_host_vulnerability_evidence as vuln
 import pilot_host_platform_match as platformmatch
+import pilot_host_native_review as nativereview
 
 
 class HostBundleTests(unittest.TestCase):
@@ -854,6 +855,94 @@ class HostPlatformMatchTests(unittest.TestCase):
                     platformmatch.verify(fixture.wheels,**kwargs)
         finally:
             fixture.doCleanups()
+
+
+
+class NativeRuntimeReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.versions={'psycopg':'3.2.1','pyjwt':'2.9.0','cryptography':'44.0.0'}
+        self.target=review.canonical(dict(format=targetreview.FORMAT,
+                                          distributions=self.versions,tags=['py3-none-any']))
+        self.installed=dict(format=review.FORMAT,python='3.12.3',openssl='OpenSSL fixture',
+                            distributions=dict(self.versions,pip='24.0'))
+        self.native=dict(psycopg_impl='binary',libpq_runtime=160004,libpq_build=160004,
+                         stdlib_openssl_number=0x30000000,
+                         cryptography_openssl_text='OpenSSL fixture',
+                         cryptography_openssl_number=0x30100000)
+        self.approved=dict(format=nativereview.FORMAT,target_sha256=bundle.digest(self.target),
+                           installed=self.installed,native=self.native)
+
+    def args(self):
+        data=review.canonical(self.approved)
+        return dict(approval=data,expected_sha256=bundle.digest(data),
+                    target_approval=self.target,target_sha256=bundle.digest(self.target))
+
+    def test_exact_approved_native_and_installed_inventory(self):
+        with patch.object(review,'current_snapshot',return_value=self.installed), \
+                patch.object(nativereview,'native_probe',return_value=self.native), \
+                patch('socket.socket',side_effect=AssertionError('no network')), \
+                patch('subprocess.Popen',side_effect=AssertionError('no subprocess')):
+            self.assertEqual(nativereview.verify(**self.args()),3)
+
+    def test_bad_digest_or_binding_rejected_before_probe(self):
+        with patch.object(nativereview,'native_probe',side_effect=AssertionError('no import')):
+            kwargs=self.args()
+            kwargs['expected_sha256']='0'*64
+            with self.assertRaisesRegex(ValueError,'digest'):
+                nativereview.verify(**kwargs)
+            self.approved['target_sha256']='0'*64
+            with self.assertRaisesRegex(ValueError,'binding'):
+                nativereview.verify(**self.args())
+
+    def test_installed_inventory_and_target_mismatch_rejected_before_import(self):
+        observed=dict(self.installed,distributions=dict(self.installed['distributions'],extra='1.0'))
+        with patch.object(review,'current_snapshot',return_value=observed), \
+                patch.object(nativereview,'native_probe',side_effect=AssertionError('no import')):
+            with self.assertRaisesRegex(ValueError,'installed metadata'):
+                nativereview.verify(**self.args())
+        self.installed['distributions']['psycopg']='3.2.2'
+        with patch.object(review,'current_snapshot',return_value=self.installed), \
+                patch.object(nativereview,'native_probe',side_effect=AssertionError('no import')):
+            with self.assertRaisesRegex(ValueError,'target distribution'):
+                nativereview.verify(**self.args())
+
+    def test_each_native_value_must_match(self):
+        for key,value in self.native.items():
+            with self.subTest(key=key):
+                changed=dict(self.native)
+                changed[key]=value+1 if type(value) is int else value+'-different'
+                with patch.object(review,'current_snapshot',return_value=self.installed), \
+                        patch.object(nativereview,'native_probe',return_value=changed):
+                    with self.assertRaisesRegex(ValueError,'native runtime'):
+                        nativereview.verify(**self.args())
+
+    def test_invalid_native_approval_types(self):
+        for key,value in (('libpq_runtime',True),('libpq_build',0),
+                          ('psycopg_impl','unknown'),('cryptography_openssl_text',''),
+                          ('stdlib_openssl_number',-1)):
+            with self.subTest(key=key):
+                saved=self.native[key]
+                self.native[key]=value
+                try:
+                    with patch.object(nativereview,'native_probe',side_effect=AssertionError('no import')):
+                        with self.assertRaises(ValueError):
+                            nativereview.verify(**self.args())
+                finally:
+                    self.native[key]=saved
+
+    def test_probe_uses_actual_runtime_apis_and_rejects_bad_metadata(self):
+        from types import SimpleNamespace
+        pq=SimpleNamespace(__impl__='binary',__build_version__=160004,version=lambda:170002)
+        backend=SimpleNamespace(openssl_version_text=lambda:'OpenSSL fixture',
+                                openssl_version_number=lambda:0x30100000)
+        modules={'psycopg':SimpleNamespace(pq=pq),
+                 'cryptography.hazmat.backends.openssl.backend':SimpleNamespace(backend=backend)}
+        with patch.dict(sys.modules,modules), patch.object(nativereview.ssl,'OPENSSL_VERSION_NUMBER',0x30000000):
+            expected=dict(self.native,libpq_runtime=170002)
+            self.assertEqual(nativereview.native_probe(),expected)
+            pq.__impl__='unknown'
+            with self.assertRaises(ValueError):
+                nativereview.native_probe()
 
 
 if __name__=='__main__':
