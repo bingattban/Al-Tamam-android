@@ -440,7 +440,7 @@ class WheelMetadataReviewTests(unittest.TestCase):
 
     def write_wheel(self,name,*,internal_name=None,version='1.0',tag='py3-none-any',
                     extra=None,omit_record=False,duplicate_name=False):
-        filename=name+'-1.0-py3-none-any.whl'
+        wheel_filename=name+'-1.0-py3-none-any.whl'
         root=name+'-1.0.dist-info/'
         buf=io.BytesIO()
         with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED) as archive:
@@ -453,19 +453,19 @@ class WheelMetadataReviewTests(unittest.TestCase):
                    name.lower()+'/payload.py':b'VALUE = 1\n'}
             if extra is not None:
                 files[extra]=b'unsafe'
-            for filename,payload in files.items():
-                archive.writestr(filename,payload)
+            for member_name,payload in files.items():
+                archive.writestr(member_name,payload)
             if not omit_record:
                 rows=io.StringIO(newline='')
                 writer=csv.writer(rows)
-                for filename,payload in files.items():
+                for member_name,payload in files.items():
                     checksum=base64.urlsafe_b64encode(hashlib.sha256(payload).digest()).rstrip(b'=').decode()
-                    writer.writerow([filename,'sha256='+checksum,str(len(payload))])
+                    writer.writerow([member_name,'sha256='+checksum,str(len(payload))])
                 writer.writerow([root+'RECORD','',''])
                 archive.writestr(root+'RECORD',rows.getvalue())
         data=buf.getvalue()
-        (self.wheels/filename).write_bytes(data)
-        self.entries[filename]={'size':len(data),'sha256':bundle.digest(data)}
+        (self.wheels/wheel_filename).write_bytes(data)
+        self.entries[wheel_filename]={'size':len(data),'sha256':bundle.digest(data)}
 
     def approval(self):
         return review.canonical({'format':wheelreview.FORMAT,'wheels':self.entries})
@@ -473,6 +473,21 @@ class WheelMetadataReviewTests(unittest.TestCase):
     def verify(self):
         data=self.approval()
         return metadatareview.verify(self.wheels,approval=data,expected_sha256=bundle.digest(data))
+
+    def test_fixture_preserves_outer_wheel_names_and_record_members(self):
+        expected={name+'-1.0-py3-none-any.whl' for name in ('psycopg','PyJWT','cryptography')}
+        self.assertEqual(set(self.entries),expected)
+        self.assertEqual({path.name for path in self.wheels.iterdir()},expected)
+        for filename in expected:
+            path=self.wheels/filename
+            self.assertTrue(path.is_file())
+            self.assertEqual(bundle.digest(path.read_bytes()),self.entries[filename]['sha256'])
+            with zipfile.ZipFile(path) as archive:
+                record=next(name for name in archive.namelist() if name.endswith('.dist-info/RECORD'))
+                rows=list(csv.reader(io.StringIO(archive.read(record).decode(),newline='')))
+                self.assertEqual({row[0] for row in rows},set(archive.namelist()))
+                self.assertTrue(any(row[0].endswith('/payload.py') for row in rows))
+        self.assertEqual(self.verify(),3)
 
     def test_internal_metadata_matches_approved_bytes_offline(self):
         before={p.name:p.read_bytes() for p in self.wheels.iterdir()}
