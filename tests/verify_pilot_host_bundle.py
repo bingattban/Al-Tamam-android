@@ -1,5 +1,8 @@
 """Offline hosting package tests; real source, no host or cloud access."""
 import ast
+import base64
+import csv
+import hashlib
 import contextlib
 import os
 import io
@@ -444,12 +447,22 @@ class WheelMetadataReviewTests(unittest.TestCase):
             data='Metadata-Version: 2.1\nName: '+(internal_name or name)+'\nVersion: '+version+'\n'
             if duplicate_name:
                 data+='Name: '+name+'\n'
-            archive.writestr(root+'METADATA',data+'\n')
-            archive.writestr(root+'WHEEL','Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: '+tag+'\n\n')
-            if not omit_record:
-                archive.writestr(root+'RECORD',root+'RECORD,,\n')
+            files={root+'METADATA':(data+'\n').encode(),
+                   root+'WHEEL':('Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: '+tag+'\n\n').encode(),
+                   name.lower()+'/__init__.py':b'',
+                   name.lower()+'/payload.py':b'VALUE = 1\n'}
             if extra is not None:
-                archive.writestr(extra,b'unsafe')
+                files[extra]=b'unsafe'
+            for filename,payload in files.items():
+                archive.writestr(filename,payload)
+            if not omit_record:
+                rows=io.StringIO(newline='')
+                writer=csv.writer(rows)
+                for filename,payload in files.items():
+                    checksum=base64.urlsafe_b64encode(hashlib.sha256(payload).digest()).rstrip(b'=').decode()
+                    writer.writerow([filename,'sha256='+checksum,str(len(payload))])
+                writer.writerow([root+'RECORD','',''])
+                archive.writestr(root+'RECORD',rows.getvalue())
         data=buf.getvalue()
         (self.wheels/filename).write_bytes(data)
         self.entries[filename]={'size':len(data),'sha256':bundle.digest(data)}
@@ -506,6 +519,79 @@ class WheelMetadataReviewTests(unittest.TestCase):
         self.entries[target.name]={'size':len(bad),'sha256':bundle.digest(bad)}
         with self.assertRaises(zipfile.BadZipFile):
             self.verify()
+
+    def rewrite_record_wheel(self, transform):
+        target=self.wheels/'psycopg-1.0-py3-none-any.whl'
+        with zipfile.ZipFile(target) as archive:
+            files={name:archive.read(name) for name in archive.namelist()}
+        record='psycopg-1.0.dist-info/RECORD'
+        rows=list(csv.reader(io.StringIO(files.pop(record).decode(),newline='')))
+        transform(files,rows)
+        output=io.StringIO(newline='')
+        csv.writer(output).writerows(rows)
+        files[record]=output.getvalue().encode()
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED) as archive:
+            for name,data in files.items():
+                archive.writestr(name,data)
+        data=buf.getvalue()
+        target.write_bytes(data)
+        self.entries[target.name]={'size':len(data),'sha256':bundle.digest(data)}
+
+    def test_record_rejects_modified_file_even_with_approved_archive_hash(self):
+        self.rewrite_record_wheel(lambda files,rows: files.update({'psycopg/payload.py':b'VALUE = 2\n'}))
+        with self.assertRaisesRegex(ValueError,'RECORD digest mismatch'):
+            self.verify()
+
+    def test_record_requires_exact_file_coverage(self):
+        for mode in ('missing','extra','duplicate','self'):
+            with self.subTest(mode=mode):
+                self.write_wheel('psycopg')
+                def mutate(files,rows):
+                    if mode=='missing':
+                        rows.pop(0)
+                    elif mode=='extra':
+                        rows.append(['unknown.py','sha256='+'A'*43,'0'])
+                    elif mode=='duplicate':
+                        rows.append(rows[0][:])
+                    else:
+                        rows.pop()
+                self.rewrite_record_wheel(mutate)
+                with self.assertRaisesRegex(ValueError,'RECORD'):
+                    self.verify()
+
+    def test_record_rejects_wrong_size_weak_hash_and_nonempty_self(self):
+        for mode in ('size','weak','self','padding'):
+            with self.subTest(mode=mode):
+                self.write_wheel('psycopg')
+                def mutate(files,rows):
+                    if mode=='size':
+                        rows[0][2]='0'
+                    elif mode=='weak':
+                        rows[0][1]='md5='+rows[0][1].split('=',1)[1]
+                    elif mode=='self':
+                        rows[-1][2]='0'
+                    else:
+                        rows[0][1]+='='
+                self.rewrite_record_wheel(mutate)
+                with self.assertRaisesRegex(ValueError,'RECORD'):
+                    self.verify()
+
+    def test_record_accepts_sha384_and_sha512(self):
+        def mutate(files,rows):
+            for row,algorithm in zip(rows,('sha384','sha512')):
+                digest=hashlib.new(algorithm,files[row[0]]).digest()
+                row[1]=algorithm+'='+base64.urlsafe_b64encode(digest).rstrip(b'=').decode()
+        self.rewrite_record_wheel(mutate)
+        self.assertEqual(self.verify(),3)
+
+    def test_record_rejects_unlisted_file_and_signed_profile(self):
+        for filename in ('psycopg/unlisted.py','psycopg-1.0.dist-info/RECORD.jws'):
+            with self.subTest(filename=filename):
+                self.write_wheel('psycopg')
+                self.rewrite_record_wheel(lambda files,rows: files.update({filename:b'x'}))
+                with self.assertRaisesRegex(ValueError,'RECORD|signed wheel'):
+                    self.verify()
 
     def test_cli_and_extra_inventory_fail_closed(self):
         approved=self.approval()
