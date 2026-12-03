@@ -16,6 +16,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'server'))
 import pilot_host_bundle as bundle
 import pilot_host_dependency_review as review
 import pilot_host_wheelhouse_review as wheelreview
+import pilot_host_wheel_target_review as targetreview
 
 
 class HostBundleTests(unittest.TestCase):
@@ -340,6 +341,86 @@ class WheelhouseReviewTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(wheelreview.main(args[:-1]+['0'*64]),1)
             self.assertEqual(out.getvalue(),'PILOT_WHEELHOUSE_REVIEW_REJECTED\n')
+
+
+class WheelTargetReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.entries={}
+        for filename in ('psycopg-3.2.1-py3-none-any.whl',
+                         'PyJWT-2.9.0-py2.py3-none-any.whl',
+                         'cryptography-44.0.0-cp39-abi3-manylinux_2_28_x86_64.whl'):
+            self.entries[filename]={'size':1,'sha256':'a'*64}
+        self.target={'format':targetreview.FORMAT,
+                     'distributions':{'psycopg':'3.2.1','pyjwt':'2.9.0','cryptography':'44.0.0'},
+                     'tags':['cp39-abi3-manylinux_2_28_x86_64','py3-none-any']}
+
+    def documents(self):
+        wheels=review.canonical({'format':wheelreview.FORMAT,'wheels':self.entries})
+        target=review.canonical(self.target)
+        return wheels,target
+
+    def verify(self):
+        wheels,target=self.documents()
+        return targetreview.verify(wheels,bundle.digest(wheels),target,bundle.digest(target))
+
+    def test_exact_versions_and_compressed_tags(self):
+        self.assertEqual(self.verify(),3)
+        self.assertEqual(targetreview.wheel_tags('PyJWT-2.9.0-py2.py3-none-any.whl'),
+                         {'py2-none-any','py3-none-any'})
+        self.assertEqual(targetreview.wheel_tags('a-1.0-1-py3-none-any.whl'),{'py3-none-any'})
+
+    def test_wrong_platform_and_version_are_rejected(self):
+        self.target['tags']=['py3-none-any']
+        with self.assertRaises(ValueError):
+            self.verify()
+        self.target['tags']=['cp39-abi3-manylinux_2_28_x86_64','py3-none-any']
+        self.target['distributions']['pyjwt']='2.9.1'
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_extra_and_missing_distribution_are_rejected(self):
+        self.target['distributions']['cffi']='1.0'
+        with self.assertRaises(ValueError):
+            self.verify()
+        self.target['distributions'].pop('cffi')
+        self.entries['cffi-1.0-py3-none-any.whl']={'size':1,'sha256':'b'*64}
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_invalid_target_and_digest_are_rejected(self):
+        wheels,target=self.documents()
+        with self.assertRaises(ValueError):
+            targetreview.verify(wheels,bundle.digest(wheels),target,'0'*64)
+        with self.assertRaises(ValueError):
+            targetreview.verify(wheels,'0'*64,target,bundle.digest(target))
+        self.target['tags']=['py3-none-any','py3-none-any']
+        with self.assertRaises(ValueError):
+            self.verify()
+        self.target['tags']=['py3-none-any']
+        self.target['distributions']['PyJWT']='2.9.0'
+        with self.assertRaises(ValueError):
+            self.verify()
+        with self.assertRaises(ValueError):
+            targetreview.wheel_tags('x-1.0-py3.py3-none-any.whl')
+
+    def test_cli_is_offline_and_fail_closed(self):
+        wheels,target=self.documents()
+        with tempfile.TemporaryDirectory() as directory:
+            w=Path(directory)/'wheels.json'
+            t=Path(directory)/'target.json'
+            w.write_bytes(wheels)
+            t.write_bytes(target)
+            args=['--wheel-approval',str(w),'--wheel-sha256',bundle.digest(wheels),
+                  '--target-approval',str(t),'--target-sha256',bundle.digest(target)]
+            with patch('socket.socket',side_effect=AssertionError('no network')), \
+                    patch('subprocess.Popen',side_effect=AssertionError('no install')), \
+                    patch('zipfile.ZipFile',side_effect=AssertionError('no archive access')), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(targetreview.main(args),0)
+                self.assertIn('HOST_COMPATIBILITY_AND_INSTALLATION_NOT_VERIFIED',out.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(targetreview.main(args[:-1]+['0'*64]),1)
+                self.assertEqual(out.getvalue(),'PILOT_WHEEL_TARGET_REVIEW_REJECTED\n')
 
 
 if __name__=='__main__':
