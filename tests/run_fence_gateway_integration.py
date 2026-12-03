@@ -381,6 +381,47 @@ def integration(connect):
             raise RuntimeError('Delayed restricted override accepted')
         check(query('select revision from public.at_attendance where organization_id=%s and employee_id=%s and official_date=%s',(org,other,day))[0]==2,
               'Restricted override changed attendance')
+        # Exercise the composed service (real verifier, journal and DB), not
+        # only the reference gateway. JWKS transport alone is a local fixture.
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from fence_service import FenceService
+        from revocation_journal import RevocationJournal
+        service_issuer='https://'+'x'*20+'.supabase.co/auth/v1'
+        with TemporaryDirectory() as state:
+            journal=Path(state)/'revoked.txt'
+            RevocationJournal.initialize(journal,service_issuer)
+            service=FenceService(service_issuer,connect=limited,
+                                 revocation_path=journal,restricted_execution=True)
+            def service_settle(r,c,key=signing_key):
+                token=jwt.encode(dict(c,iss=service_issuer),key,algorithm='ES256',
+                                 headers={'kid':'integration'})
+                return json.loads(service.settle(json.dumps(r).encode(),token))
+            try:
+                with patch('jwks_https.HttpsJwksSource.__call__',
+                           return_value=json.dumps({'keys':[jwk]}).encode()) as fetch:
+                    service.refresh_keys()
+                    fetch.assert_called_once_with(service_issuer+'/.well-known/jwks.json')
+                    check(service_settle(fresh,root_claims)['result']=='fenced' and fence_count(fresh)==1,
+                          'Restricted service normal replay failed')
+                    check(service_settle(new_override,root_claims)['result']=='fenced' and fence_count(new_override)==1,
+                          'Restricted service override replay failed')
+                    check(service_settle(committed_override,admin_claims)['revision']=='2',
+                          'Restricted service committed receipt failed')
+                    for r,c,key in ((dict(new_override,base_revision='1'),root_claims,signing_key),
+                                    (fresh,root_claims,ec.generate_private_key(ec.SECP256R1()))):
+                        try:
+                            service_settle(r,c,key)
+                        except gateway.GatewayRejected:
+                            pass
+                        else:
+                            raise RuntimeError('Restricted service accepted invalid evidence')
+                    check(fence_count(new_override)==1 and fence_count(fresh)==1,
+                          'Rejected service request changed durable evidence')
+                    fetch.assert_called_once()
+            finally:
+                service.close()
+        print('PASS: composed restricted service with signed JWT and real PostgreSQL',flush=True)
         scoped_rejected(request(sup_claims,employee,absent,1),sup_claims)
         check(query('select count(*) from public.at_audit_logs where organization_id=%s',(org,))[0]==3,
               'Restricted gateway modified attendance audit')

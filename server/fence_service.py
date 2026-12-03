@@ -20,8 +20,10 @@ MAX_INFLIGHT_LIMIT = 16
 
 class FenceService:
     def __init__(self, issuer, *, connect, revocation_path, ttl_seconds=120, timeout_seconds=8,
-                 max_inflight=DEFAULT_MAX_INFLIGHT):
+                 max_inflight=DEFAULT_MAX_INFLIGHT, restricted_execution=False):
         require(callable(connect))
+        require(type(restricted_execution) is bool)
+        self._restricted_execution = restricted_execution
         require(type(max_inflight) is int and 1 <= max_inflight <= MAX_INFLIGHT_LIMIT)
         self._admissions = threading.BoundedSemaphore(max_inflight)
         self._source = HttpsJwksSource(issuer, timeout_seconds=timeout_seconds)
@@ -84,6 +86,7 @@ class FenceService:
             raise GatewayRejected('fence outcome unconfirmed')
         try:
             return settle(body, token, issuer=self._issuer,
-                          verify_jwt=self._verifier, connect=self._connect)
+                          verify_jwt=self._verifier, connect=self._connect,
+                          restricted_execution=self._restricted_execution)
         finally:
             self._admissions.release()

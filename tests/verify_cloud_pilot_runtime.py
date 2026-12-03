@@ -45,7 +45,7 @@ class PilotRuntimeTests(unittest.TestCase):
         self.factory.assert_called_once_with(**self.settings,password_provider=self.password,
                                              connector=self.connector)
         self.service_type.assert_called_once_with(self.issuer,connect=self.factory.return_value,
-                            revocation_path='/synthetic/revoked.txt',max_inflight=2)
+                            revocation_path='/synthetic/revoked.txt',max_inflight=2,restricted_execution=True)
         self.host_type.assert_called_once_with(self.service,workers=2,response_timeout_ms=25000)
         self.assertEqual(rt.state,'prepared')
         self.password.assert_not_called()
