@@ -1,10 +1,12 @@
 """Offline review of bounded wheel metadata from digest-approved archive bytes.
 
-Does not extract, install, import, execute or resolve packages. Does not
-validate every RECORD hash, dependency requirement or actual host compatibility.
+Does not extract, install, import, execute or resolve packages. Checks all regular archive files against RECORD in a strict unsigned-wheel
+profile; does not validate dependency requirements or actual host compatibility.
 Only use an independently approved wheel inventory and a trusted, frozen path.
 """
 import argparse
+import base64
+import csv
 from email import policy
 from email.parser import BytesParser
 import hashlib
@@ -24,6 +26,7 @@ MAX_MEMBERS = 20000
 MAX_EXPANDED = 512 * 1024 * 1024
 MAX_METADATA = 1024 * 1024
 MAX_WHEEL_HEADER = 64 * 1024
+MAX_RECORD = 8 * 1024 * 1024
 
 
 def single(message, key):
@@ -72,6 +75,56 @@ def member_inventory(archive):
     return entries
 
 
+def verify_record(archive, entries, record_path):
+    """Require exact file coverage and verify strong URL-safe RECORD hashes."""
+    record = entries[record_path]
+    if not 0 < record.file_size <= MAX_RECORD:
+        raise ValueError('wheel RECORD size rejected')
+    with archive.open(record) as stream:
+        data = stream.read(MAX_RECORD + 1)
+    if len(data) != record.file_size:
+        raise ValueError('wheel RECORD read rejected')
+    # Strict pilot profile: unsigned wheels only; every regular file is covered.
+    expected = {name for name, member in entries.items() if not member.is_dir()}
+    if record_path+'.jws' in expected or record_path+'.p7s' in expected:
+        raise ValueError('signed wheel outside pilot profile')
+    rows = csv.reader(io.StringIO(data.decode('utf-8'), newline=''), strict=True)
+    seen = set()
+    for row in rows:
+        if len(row) != 3 or len(seen) >= MAX_MEMBERS:
+            raise ValueError('invalid wheel RECORD row')
+        name, checksum, size = row
+        if name not in expected or name in seen:
+            raise ValueError('unknown or duplicate wheel RECORD path')
+        seen.add(name)
+        if name == record_path:
+            if checksum or size:
+                raise ValueError('wheel RECORD self entry must be empty')
+            continue
+        member = entries[name]
+        algorithm, sep, encoded = checksum.partition('=')
+        if (not sep or algorithm not in ('sha256', 'sha384', 'sha512') or
+            not re.fullmatch(r'[A-Za-z0-9_-]+', encoded) or
+            size != str(member.file_size)):
+            raise ValueError('wheel RECORD hash or size rejected')
+        digest = hashlib.new(algorithm)
+        remaining = member.file_size
+        with archive.open(member) as stream:
+            while remaining:
+                block = stream.read(min(1024 * 1024, remaining))
+                if not block:
+                    raise ValueError('truncated wheel RECORD member')
+                digest.update(block)
+                remaining -= len(block)
+            if stream.read(1):
+                raise ValueError('wheel RECORD member exceeds declared size')
+        actual = base64.urlsafe_b64encode(digest.digest()).rstrip(b'=').decode('ascii')
+        if not hmac.compare_digest(actual, encoded):
+            raise ValueError('wheel RECORD digest mismatch')
+    if seen != expected:
+        raise ValueError('wheel RECORD coverage mismatch')
+
+
 def inspect_bytes(filename, data):
     match = WHEEL_NAME.fullmatch(filename)
     if not match:
@@ -105,6 +158,7 @@ def inspect_bytes(filename, data):
         if (len(tags) != len(set(tags)) or any(not TAG.fullmatch(tag) for tag in tags) or
             set(tags) != wheel_tags(filename)):
             raise ValueError('internal wheel tags mismatch')
+        verify_record(archive, entries, names[2])
 
 
 def inspect_file(directory, filename, entry):
@@ -162,7 +216,7 @@ def main(argv=None):
     except Exception:
         print('PILOT_WHEEL_METADATA_REVIEW_REJECTED')
         return 1
-    print('PILOT_WHEEL_METADATA_MATCH; DEPENDENCY_AND_INSTALLATION_NOT_VERIFIED')
+    print('PILOT_WHEEL_METADATA_AND_RECORD_MATCH; DEPENDENCY_AND_INSTALLATION_NOT_VERIFIED')
     return 0
 
 
