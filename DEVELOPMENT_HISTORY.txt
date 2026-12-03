@@ -2178,3 +2178,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot wheel target review | 2026-12-03]
 - PR #58 exact head 1f96ec11d8ee6bedc865d337009b782388475998 passed 7/7 (47175970278), PG16/17 included; merged 69b0f534f4e66d94c7972bc87a16d5eac7122ad3.
 - Add offline cross-review of independently pinned wheel and target approval documents, exact normalized distribution/version inventory and bounded expanded filename tag intersection. Five regression tests cover compressed tags, version/platform drift, missing/extra distributions, invalid approvals and offline CLI. No install, network, database, Android or CI gate changes. Actual wheel contents, dependency closure, vulnerability review and real host acceptance remain outstanding. CI pending.
+
+[Cloud pilot wheel internal metadata review | 2026-12-03]
+- PR #59 exact head b56c99cf62ec528bf19a849a1db643f2a2ab9320 passed 7/7 (47181093279), PG16/17 included; merged 2deef8f4462ca19bf7c75fc17a85ec048c23e567.
+- Add offline bounded ZIP header review from the same digest-pinned bytes, matching dist-info, METADATA identity and WHEEL tags with approved filenames; require RECORD presence, reject unsafe member paths, duplicates and nonregular members. Five regressions in existing host bundle suite use synthetic wheel ZIPs. No install, extraction, network, database, Android or CI gate changes. Full RECORD integrity, dependency closure, vulnerability review and actual host acceptance remain outstanding. CI pending.
