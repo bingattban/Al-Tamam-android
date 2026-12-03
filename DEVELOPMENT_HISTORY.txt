@@ -2210,3 +2210,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot installed dependency file integrity | 2026-12-04]
 - PR #66 exact head bd652c40333dcefd5ed735783da0385379e2f9fc passed 7/7 (47219985995); merged 50d6ed1ebc67a345c842b91a835249e5db9339e0.
 - Add independently pinned exact site-packages file/directory inventory, bounded streaming SHA-256 and immutable-tree checks before/after prior native mapping gate. Seven regression tests and Arabic guide. Strict Linux isolated venv with bytecode writes disabled; trusted startup and frozen paths required. No claim of startup trust, files outside site-packages, host acceptance or deployment. No database, Supabase, Android runtime, workflow or installation changes. CI pending.
+
+[Cloud pilot external startup preflight | 2026-12-04]
+- PR #67 exact head 9335bbf44359cfddaa79f68e5b53561053cee9a4 passed 7/7 (47224680377); merged 04851438480d73b3ae0e1080b4a35006957728ca.
+- Add an independent external CPython -I -S -B preflight before candidate interpreter startup, independently pinned pyvenv.cfg, strict no-site-hook policy, canonical candidate roots and full approved installed-file integrity without native imports. Seven regression tests; Arabic guide updated. Strict profile may reject legitimate .pth files; no claim of interpreter/stdlib/loader trust, real host acceptance or deployment. No Android runtime, database, Supabase or workflow changes. CI pending.

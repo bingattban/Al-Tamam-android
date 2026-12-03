@@ -27,6 +27,7 @@ import pilot_host_platform_match as platformmatch
 import pilot_host_native_review as nativereview
 import pilot_host_native_mappings as mappedreview
 import pilot_host_installed_files as installedreview
+import pilot_host_external_preflight as startupreview
 
 
 class HostBundleTests(unittest.TestCase):
@@ -1134,6 +1135,99 @@ class InstalledFilesReviewTests(unittest.TestCase):
         link.symlink_to(path)
         with self.assertRaises(ValueError):
             installedreview.read_manifest(str(link))
+
+
+
+class ExternalStartupPreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.prefix = Path(self.tmp.name).resolve() / 'venv'
+        version = f'python{sys.version_info.major}.{sys.version_info.minor}'
+        self.root = self.prefix / 'lib' / version / 'site-packages'
+        self.root.mkdir(parents=True)
+        self.cfg = self.prefix / 'pyvenv.cfg'
+        self.cfg.write_bytes(b'include-system-site-packages = false\n')
+        self.file = self.root / 'sample.py'
+        self.file.write_bytes(b'VALUE = 1\n')
+
+    def args(self):
+        files = {}
+        dirs = [str(self.root)]
+        for path in self.root.rglob('*'):
+            if path.is_dir():
+                dirs.append(str(path))
+            else:
+                data = path.read_bytes()
+                files[str(path)] = dict(size=len(data), sha256=bundle.digest(data))
+        approved = dict(format=installedreview.FORMAT, mappings_sha256='a'*64,
+                        roots=[str(self.root)], directories=sorted(dirs), files=files)
+        data = review.canonical(approved)
+        return dict(venv=str(self.prefix), config_sha256=bundle.digest(self.cfg.read_bytes()),
+                    approval=data, expected_sha256=bundle.digest(data), mappings_sha256='a'*64)
+
+    def check(self, args=None):
+        with patch.object(startupreview, 'external_context'), \
+                patch.object(mappedreview, 'verify', side_effect=AssertionError('native imports forbidden')), \
+                patch('socket.socket', side_effect=AssertionError('no network')), \
+                patch('subprocess.Popen', side_effect=AssertionError('no subprocess')):
+            return startupreview.verify(**(self.args() if args is None else args))
+
+    def test_exact_external_inventory_and_standard_lib64_alias(self):
+        (self.prefix / 'lib64').symlink_to(self.prefix / 'lib', target_is_directory=True)
+        self.assertEqual(self.check(), 1)
+
+    def test_changed_or_unsafe_config_rejected(self):
+        args = self.args()
+        self.cfg.write_bytes(b'include-system-site-packages = true\n')
+        with self.assertRaisesRegex(ValueError, 'configuration digest'):
+            self.check(args)
+        with self.assertRaisesRegex(ValueError, 'system site packages'):
+            self.check()
+        self.cfg.write_bytes(b'include-system-site-packages = false\ninclude-system-site-packages = false\n')
+        with self.assertRaisesRegex(ValueError, 'system site packages'):
+            self.check()
+
+    def test_approved_pth_still_rejected(self):
+        (self.root / 'startup.pth').write_bytes(b'import sample\n')
+        with self.assertRaisesRegex(ValueError, 'startup hook'):
+            self.check()
+
+    def test_approved_customization_module_and_package_rejected(self):
+        path = self.root / 'sitecustomize.py'
+        path.write_bytes(b'pass\n')
+        with self.assertRaisesRegex(ValueError, 'startup hook'):
+            self.check()
+        path.unlink()
+        (self.root / 'usercustomize').mkdir()
+        with self.assertRaisesRegex(ValueError, 'startup hook'):
+            self.check()
+
+    def test_unapproved_and_modified_files_rejected(self):
+        args = self.args()
+        self.file.write_bytes(b'VALUE = 2\n')
+        with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+            self.check(args)
+        self.file.write_bytes(b'VALUE = 1\n')
+        (self.root / 'extra.py').write_bytes(b'')
+        with self.assertRaisesRegex(ValueError, 'inventory mismatch'):
+            self.check(args)
+
+    def test_external_context_rejects_candidate_path(self):
+        from types import SimpleNamespace
+        with patch.object(sys, 'flags', SimpleNamespace(isolated=1, no_site=1)), \
+                patch.object(sys, 'dont_write_bytecode', True), \
+                patch.object(sys, 'path', [str(self.root)]):
+            with self.assertRaisesRegex(ValueError, 'overlaps candidate'):
+                startupreview.external_context(self.prefix)
+
+    def test_escaping_lib_alias_rejected(self):
+        outside = self.prefix.parent / 'other'
+        version = f'python{sys.version_info.major}.{sys.version_info.minor}'
+        (outside / version / 'site-packages').mkdir(parents=True)
+        (self.prefix / 'lib64').symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'invalid candidate'):
+            self.check()
 
 
 if __name__=='__main__':
