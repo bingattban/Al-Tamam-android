@@ -24,9 +24,11 @@ from cloud_pilot_child import run_signal_child
 from jwt_verifier import unique
 from pilot_certificate import verify_certificate_identity
 from pilot_tls_trust import verify_server_trust
+from cloud_pilot_connection import PilotConnectionFactory
+from pilot_startup_review import MAX_APPROVAL_BYTES, parse_approval, review_connection
 
 CONFIG_KEYS = frozenset(('project_ref', 'ca_sha256', 'authority', 'port',
-                         'certificate_sha256', 'key_sha256', 'https_ca_sha256'))
+                         'certificate_sha256', 'key_sha256', 'https_ca_sha256', 'review_sha256'))
 
 
 def private_bytes(directory, name, limit):
@@ -70,13 +72,19 @@ def password_provider(directory):
     return read
 
 
+def read_approval(directory, config):
+    data=private_bytes(directory,'database-review.json',MAX_APPROVAL_BYTES)
+    require(hmac.compare_digest(hashlib.sha256(data).hexdigest(),config['review_sha256']))
+    return parse_approval(data,project_ref=config['project_ref'])
+
+
 def load_local(directory):
     """Validate config, CA, and TLS keypair locally, without network or SQL."""
     try:
         config = json.loads(private_bytes(directory, 'pilot.json', 4096),
                             object_pairs_hook=unique)
         require(type(config) is dict and config.keys() == CONFIG_KEYS)
-        for field in ('ca_sha256', 'certificate_sha256', 'key_sha256', 'https_ca_sha256'):
+        for field in ('ca_sha256', 'certificate_sha256', 'key_sha256', 'https_ca_sha256', 'review_sha256'):
             require(type(config[field]) is str and re.fullmatch(r'[0-9a-f]{64}', config[field]))
         authority = config['authority']
         require(type(authority) is str and len(authority) <= 253 and
@@ -105,6 +113,7 @@ def load_local(directory):
             # Empty password prevents interactive prompting for encrypted keys.
             context.load_cert_chain(cert_path, key_path, password='')
         verify_server_trust(context, authority, roots)
+        read_approval(directory,config)
         return config, plan, context
     except Exception:
         raise PilotConfigRejected('pilot local configuration rejected') from None
@@ -120,6 +129,12 @@ def run_reviewed_child(directory, *, watchdog_fd, connector):
     runtime = sock = listener = None
     try:
         config, plan, context = load_local(directory)
+        approval=read_approval(directory,config)
+        factory=PilotConnectionFactory(trusted_project_ref=config['project_ref'],
+                                       state_directory=directory,ca_sha256=plan['ca_sha256'],
+                                       password_provider=password_provider(directory),
+                                       connector=connector)
+        review_connection(factory,approval=approval,project_ref=config['project_ref'])
         runtime = PilotRuntime(trusted_project_ref=config['project_ref'],
                                state_directory=directory, ca_sha256=plan['ca_sha256'],
                                password_provider=password_provider(directory),

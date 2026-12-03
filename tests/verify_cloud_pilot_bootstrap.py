@@ -57,11 +57,18 @@ class BootstrapTests(unittest.TestCase):
             (self.directory/name).unlink()
         cert.chmod(0o600)
         key.chmod(0o600)
+        self.write('database-review.json',json.dumps(dict(
+            version=1,project_ref='x'*20,catalog_sha256='a'*64,
+            privileges=[['schema','at_pilot_exec','at_pilot_exec','','USAGE',False],
+                        ['routine','at_pilot_exec','fence_normal','fixture','EXECUTE',False],
+                        ['routine','at_pilot_exec','fence_override','fixture','EXECUTE',False]]
+        )).encode())
         self.config=dict(project_ref='x'*20, authority='pilot.example',port=8443,
                          ca_sha256=self.digest('postgres-root.crt'),
                          certificate_sha256=self.digest('https-chain.pem'),
                          key_sha256=self.digest('https-key.pem'),
-                         https_ca_sha256=self.digest('https-root.pem'))
+                         https_ca_sha256=self.digest('https-root.pem'),
+                         review_sha256=self.digest('database-review.json'))
         self.save_config()
 
     def write(self,name,data):
@@ -161,12 +168,16 @@ class BootstrapTests(unittest.TestCase):
 
     def test_child_composes_loopback_only_and_no_implicit_connection(self):
         connector=Mock()
-        with patch.object(self.boot,'PilotRuntime') as runtime, \
+        with patch.object(self.boot,'PilotConnectionFactory') as factory, \
+                patch.object(self.boot,'review_connection') as review, \
+                patch.object(self.boot,'PilotRuntime') as runtime, \
                 patch.object(self.boot.socket,'socket') as sock, \
                 patch.object(self.boot,'PilotListener') as listener, \
                 patch.object(self.boot,'run_signal_child',return_value=0) as run:
             self.assertEqual(self.boot.run_reviewed_child(str(self.directory),
                                watchdog_fd=5,connector=connector),0)
+            review.assert_called_once()
+            self.assertIs(review.call_args.args[0],factory.return_value)
             sock.return_value.bind.assert_called_once_with(('127.0.0.1',8443))
             sock.return_value.listen.assert_called_once_with(8)
             self.assertIs(runtime.call_args.kwargs['connector'],connector)
@@ -174,8 +185,29 @@ class BootstrapTests(unittest.TestCase):
             run.assert_called_once_with(runtime.return_value,listener.return_value,watchdog_fd=5)
         connector.assert_not_called()
 
+    def test_missing_or_changed_review_rejected_offline(self):
+        path=self.directory/'database-review.json'
+        self.write(path.name,path.read_bytes()+b' ')
+        with self.assertRaises(self.boot.PilotConfigRejected):
+            self.load()
+        path.unlink()
+        with self.assertRaises(self.boot.PilotConfigRejected):
+            self.load()
+
+    def test_failed_review_prevents_runtime_and_listener(self):
+        with patch.object(self.boot,'PilotConnectionFactory'), \
+                patch.object(self.boot,'review_connection',side_effect=self.boot.PilotConfigRejected('rejected')), \
+                patch.object(self.boot,'PilotRuntime') as runtime, \
+                patch.object(self.boot.socket,'socket') as sock:
+            self.assertEqual(self.boot.run_reviewed_child(str(self.directory),
+                             watchdog_fd=5,connector=Mock()),1)
+            runtime.assert_not_called()
+            sock.assert_not_called()
+
     def test_bind_failure_closes_runtime_and_socket(self):
-        with patch.object(self.boot,'PilotRuntime') as runtime, \
+        with patch.object(self.boot,'PilotConnectionFactory') as factory, \
+                patch.object(self.boot,'review_connection') as review, \
+                patch.object(self.boot,'PilotRuntime') as runtime, \
                 patch.object(self.boot.socket,'socket') as sock, \
                 patch.object(self.boot,'run_signal_child') as run:
             sock.return_value.bind.side_effect=OSError('private bind failure')

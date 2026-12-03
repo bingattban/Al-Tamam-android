@@ -435,7 +435,8 @@ python3 server/cloud_pilot_bootstrap.py --check /var/lib/altamam-pilot
   "ca_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "certificate_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "key_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-  "https_ca_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  "https_ca_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "review_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 }
 ```
 
@@ -485,3 +486,8 @@ python3 server/cloud_pilot_bootstrap.py --check /var/lib/altamam-pilot
 ### ربط الخدمة بمسار التنفيذ المحدود
 
 يستخدم `PilotRuntime` دائما `restricted_execution=True` عند تركيب `FenceService`، فلا يعود إلى دوال المالك أو قراءة التذكرة مباشرة إذا غابت نقطتا الدخول المعتمدتان أو فشل التنفيذ. يبقى الوضع المرجعي لاختبارات التوافق فقط، ولا يقبل مسار HTTP اختيار نمط SQL. يختبر القبول المعزول الخدمة مع مصادقة JWT الحقيقية وسجل الإلغاء واتصال PostgreSQL للدور المحدود، مع محاكاة جلب JWKS فقط. لا يشغل هذا الربط أي خدمة سحابية ولا ينشئ الأدوار أو يطبق السياسات؛ يلزم التحقق من البيئة الفعلية والصلاحيات والكتالوج قبل أي نشر.
+
+
+### بوابة مراجعة قاعدة البيانات قبل بدء الاستماع
+
+يتطلب ملف pilot.json بصمة review_sha256 لملف database-review.json الخاص (0600)، خارج المستودع. يحتوي الملف على version=1 وproject_ref وprivileges (قائمة الصفوف الستية المراجعة مستقلا) وcatalog_sha256 لنطاق at_pilot_exec وat_private وauth وpublic. يرفض الفحص المحلي الملف المفقود أو المختلف أو قائمة تمنح وصولا مباشرا إلى جدول أو عمود أو تسلسل. قبل فتح المنفذ، ينشئ bootstrap اتصالا TLS محدودا ويقارن جرد الصلاحيات وبصمة الكتالوج في لقطة قراءة واحدة، ويفحص EXECUTE على نقطتي الدخول المحددتين، ويلغي المعاملة ويغلق الاتصال. عند الرفض لا يبدأ الاستماع. لا ينشئ الملف من صلاحيات البيئة المرصودة تلقائيا. يلزم تجميد DDL أثناء التشغيل ومراجعة صلاحيات Auth وتبعيات الدوال ومصدر الموافقة مستقلا. هذا فحص لحظة البدء، لا مراقبة مستمرة أو اعتماد نشر.

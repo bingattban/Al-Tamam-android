@@ -319,6 +319,31 @@ def integration(connect):
             screen_pilot_role(cur)
             cur.execute("select pg_catalog.pg_has_role(current_user,%s,'MEMBER')",(EXECUTOR,))
             check(cur.fetchone()==(False,),'Login is member of executor')
+        # The baseline is intentionally derived ONLY inside this disposable fixture.
+        # A hosted startup must use independently reviewed external evidence.
+        from pilot_privilege_inventory import inventory_pilot_privileges
+        from pilot_catalog_review import inventory_catalog
+        from pilot_startup_review import StartupApproval, SCHEMAS, review_connection
+        from cloud_pilot_plan import PilotConfigRejected
+        with limited() as conn:
+            privileges=inventory_pilot_privileges(conn)
+            catalog=inventory_catalog(conn,schemas=SCHEMAS)
+        approval=StartupApproval('x'*20,privileges,catalog.sha256)
+        review_connection(limited,approval=approval,project_ref='x'*20)
+        with connect() as conn:
+            conn.execute('grant select on public.at_organizations to altamam_fence_gateway')
+        try:
+            try:
+                review_connection(limited,approval=approval,project_ref='x'*20)
+            except PilotConfigRejected:
+                pass
+            else:
+                raise RuntimeError('Startup review accepted unexpected table grant')
+        finally:
+            with connect() as conn:
+                conn.execute('revoke select on public.at_organizations from altamam_fence_gateway')
+        review_connection(limited,approval=approval,project_ref='x'*20)
+        print('PASS: combined startup review rejects unexpected actual grant',flush=True)
         sql_denied('set role altamam_fence_executor')
         sql_denied('select * from at_private.attendance_edit_tickets')
         sql_denied('select * from at_private.attendance_operation_fences')
