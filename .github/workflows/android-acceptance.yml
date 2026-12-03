@@ -57,6 +57,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Verify wheel dependency review prerequisite
+        run: |
+          if ! python3 -c 'from packaging.requirements import Requirement; from packaging.version import Version'; then
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+            sudo apt-get install -y --no-install-recommends python3-packaging -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+          fi
+          python3 -c 'from packaging.requirements import Requirement; from packaging.version import Version'
       - name: Host Python and Kotlin suites
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
