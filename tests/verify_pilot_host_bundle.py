@@ -17,6 +17,7 @@ import pilot_host_bundle as bundle
 import pilot_host_dependency_review as review
 import pilot_host_wheelhouse_review as wheelreview
 import pilot_host_wheel_target_review as targetreview
+import pilot_host_wheel_metadata_review as metadatareview
 
 
 class HostBundleTests(unittest.TestCase):
@@ -421,6 +422,103 @@ class WheelTargetReviewTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(targetreview.main(args[:-1]+['0'*64]),1)
                 self.assertEqual(out.getvalue(),'PILOT_WHEEL_TARGET_REVIEW_REJECTED\n')
+
+
+class WheelMetadataReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        self.wheels=self.root/'wheels'
+        self.wheels.mkdir()
+        self.entries={}
+        for name in ('psycopg','PyJWT','cryptography'):
+            self.write_wheel(name)
+
+    def write_wheel(self,name,*,internal_name=None,version='1.0',tag='py3-none-any',
+                    extra=None,omit_record=False,duplicate_name=False):
+        filename=name+'-1.0-py3-none-any.whl'
+        root=name+'-1.0.dist-info/'
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED) as archive:
+            data='Metadata-Version: 2.1\nName: '+(internal_name or name)+'\nVersion: '+version+'\n'
+            if duplicate_name:
+                data+='Name: '+name+'\n'
+            archive.writestr(root+'METADATA',data+'\n')
+            archive.writestr(root+'WHEEL','Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: '+tag+'\n\n')
+            if not omit_record:
+                archive.writestr(root+'RECORD',root+'RECORD,,\n')
+            if extra is not None:
+                archive.writestr(extra,b'unsafe')
+        data=buf.getvalue()
+        (self.wheels/filename).write_bytes(data)
+        self.entries[filename]={'size':len(data),'sha256':bundle.digest(data)}
+
+    def approval(self):
+        return review.canonical({'format':wheelreview.FORMAT,'wheels':self.entries})
+
+    def verify(self):
+        data=self.approval()
+        return metadatareview.verify(self.wheels,approval=data,expected_sha256=bundle.digest(data))
+
+    def test_internal_metadata_matches_approved_bytes_offline(self):
+        before={p.name:p.read_bytes() for p in self.wheels.iterdir()}
+        with patch('socket.socket',side_effect=AssertionError('no network')), \
+                patch('subprocess.Popen',side_effect=AssertionError('no install')), \
+                patch.object(zipfile.ZipFile,'extract',side_effect=AssertionError('no extraction')), \
+                patch.object(zipfile.ZipFile,'extractall',side_effect=AssertionError('no extraction')):
+            self.assertEqual(self.verify(),3)
+        self.assertEqual(before,{p.name:p.read_bytes() for p in self.wheels.iterdir()})
+
+    def test_internal_name_version_and_tags_mismatch(self):
+        for kwargs in ({'internal_name':'other'},{'version':'2.0'},{'tag':'cp39-abi3-linux_x86_64'}):
+            with self.subTest(kwargs=kwargs):
+                self.write_wheel('PyJWT',**kwargs)
+                with self.assertRaises(ValueError):
+                    self.verify()
+
+    def test_missing_record_duplicate_header_and_unsafe_path(self):
+        for kwargs in ({'omit_record':True},{'duplicate_name':True},{'extra':'../unsafe'}):
+            with self.subTest(kwargs=kwargs):
+                self.write_wheel('psycopg',**kwargs)
+                with self.assertRaises(ValueError):
+                    self.verify()
+
+    def test_hash_checked_before_metadata_and_nonarchive_rejected(self):
+        target=self.wheels/'psycopg-1.0-py3-none-any.whl'
+        data=target.read_bytes()
+        target.write_bytes(b'x'+data[1:])
+        # Earlier valid wheels must still undergo their real metadata checks.
+        # Only the altered wheel must never reach the archive parser.
+        original_inspect=metadatareview.inspect_bytes
+
+        def inspect_checked(filename, payload):
+            self.assertNotEqual(filename,target.name,'unverified bytes reached parser')
+            return original_inspect(filename,payload)
+
+        with patch.object(metadatareview,'inspect_bytes',side_effect=inspect_checked) as inspect:
+            with self.assertRaisesRegex(ValueError,'wheel digest mismatch'):
+                self.verify()
+            self.assertEqual([call.args[0] for call in inspect.call_args_list],
+                             [name for name in sorted(self.entries) if name < target.name])
+        bad=b'not a wheel'
+        target.write_bytes(bad)
+        self.entries[target.name]={'size':len(bad),'sha256':bundle.digest(bad)}
+        with self.assertRaises(zipfile.BadZipFile):
+            self.verify()
+
+    def test_cli_and_extra_inventory_fail_closed(self):
+        approved=self.approval()
+        path=self.root/'approval.json'
+        path.write_bytes(approved)
+        args=['--wheelhouse',str(self.wheels),'--approval',str(path),'--expected-sha256',bundle.digest(approved)]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(metadatareview.main(args),0)
+            self.assertIn('DEPENDENCY_AND_INSTALLATION_NOT_VERIFIED',out.getvalue())
+        (self.wheels/'extra.txt').write_bytes(b'extra')
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(metadatareview.main(args),1)
+            self.assertEqual(out.getvalue(),'PILOT_WHEEL_METADATA_REVIEW_REJECTED\n')
 
 
 if __name__=='__main__':
