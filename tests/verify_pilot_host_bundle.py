@@ -15,6 +15,7 @@ import zipfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'server'))
 import pilot_host_bundle as bundle
 import pilot_host_dependency_review as review
+import pilot_host_wheelhouse_review as wheelreview
 
 
 class HostBundleTests(unittest.TestCase):
@@ -241,6 +242,104 @@ class DependencyReviewTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(review.main(args),1)
             self.assertEqual(out.getvalue(),'PILOT_DEPENDENCY_REVIEW_REJECTED\n')
+
+
+class WheelhouseReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        self.wheelhouse=self.root/'wheels'
+        self.wheelhouse.mkdir()
+        self.entries={}
+        for name in ('psycopg','PyJWT','cryptography'):
+            filename=name+'-1.0-py3-none-any.whl'
+            data=('synthetic archive bytes '+name).encode()
+            (self.wheelhouse/filename).write_bytes(data)
+            self.entries[filename]={'size':len(data),'sha256':bundle.digest(data)}
+
+    def approval(self):
+        return review.canonical({'format':wheelreview.FORMAT,'wheels':self.entries})
+
+    def verify(self, data=None):
+        data=self.approval() if data is None else data
+        return wheelreview.verify(self.wheelhouse,approval=data,expected_sha256=bundle.digest(data))
+
+    def test_exact_wheelhouse_offline(self):
+        before={p.name:p.read_bytes() for p in self.wheelhouse.iterdir()}
+        with patch('socket.socket',side_effect=AssertionError('no network')), \
+                patch('subprocess.Popen',side_effect=AssertionError('no install')), \
+                patch('zipfile.ZipFile',side_effect=AssertionError('no extraction')):
+            self.assertEqual(self.verify(),3)
+        self.assertEqual(before,{p.name:p.read_bytes() for p in self.wheelhouse.iterdir()})
+        with self.assertRaises(ValueError):
+            wheelreview.verify(self.wheelhouse,approval=self.approval(),expected_sha256='0'*64)
+
+    def test_modified_and_truncated_bytes(self):
+        target=self.wheelhouse/next(iter(self.entries))
+        original=target.read_bytes()
+        target.write_bytes(b'x'+original[1:])
+        with self.assertRaises(ValueError):
+            self.verify()
+        target.write_bytes(original[:-1])
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_missing_extra_and_links(self):
+        target=self.wheelhouse/next(iter(self.entries))
+        original=target.read_bytes()
+        target.unlink()
+        with self.assertRaises(ValueError):
+            self.verify()
+        target.write_bytes(original)
+        extra=self.wheelhouse/'unexpected.txt'
+        extra.write_bytes(b'x')
+        with self.assertRaises(ValueError):
+            self.verify()
+        extra.unlink()
+        outside=self.root/'outside'
+        outside.write_bytes(original)
+        target.unlink()
+        target.symlink_to(outside)
+        with self.assertRaises((OSError,ValueError)):
+            self.verify()
+        target.unlink()
+        os.link(outside,target)
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_approval_rejects_duplicate_missing_and_invalid_entries(self):
+        data=b'{"format":"x","format":"y","wheels":{}}'
+        with self.assertRaises(ValueError):
+            wheelreview.parse_approval(data,bundle.digest(data))
+        original=dict(self.entries)
+        self.entries['pyjwt-2.0-py3-none-any.whl']=next(iter(original.values()))
+        with self.assertRaises(ValueError):
+            self.verify()
+        self.entries=dict(original)
+        self.entries.pop(next(iter(original)))
+        with self.assertRaises(ValueError):
+            self.verify()
+        self.entries=dict(original)
+        self.entries['../unsafe-1.0-py3-none-any.whl']=next(iter(original.values()))
+        with self.assertRaises(ValueError):
+            self.verify()
+        self.entries=dict(original)
+        self.entries[next(iter(original))]={'size':wheelreview.MAX_WHEEL_BYTES+1,'sha256':'a'*64}
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_cli_reports_match_or_rejection(self):
+        approved=self.approval()
+        path=self.root/'approval.json'
+        path.write_bytes(approved)
+        args=['--wheelhouse',str(self.wheelhouse),'--approval',str(path),'--expected-sha256',bundle.digest(approved)]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wheelreview.main(args),0)
+            self.assertIn('INSTALLATION_AND_DEPLOYMENT_NOT_VERIFIED',out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wheelreview.main(args[:-1]+['0'*64]),1)
+            self.assertEqual(out.getvalue(),'PILOT_WHEELHOUSE_REVIEW_REJECTED\n')
 
 
 if __name__=='__main__':
