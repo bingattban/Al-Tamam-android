@@ -2194,3 +2194,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot vulnerability review evidence | 2026-12-04]
 - PR #62 passed all 7 integration jobs (47200337325), exact head a4970bec701958583dd60b82e79d5ba2183bacce; merged 29b91cdfd0115e6d633b1eca416787f90286c64c. Signed release 47203024387 was successful for the earlier main e52c8fbda78d6d87104a519837f2c66438608493, not the new merge.
 - Add offline independently pinned vulnerability review evidence, exact package coverage, no ignored findings, 7-day UTC freshness policy, binding to all three approved inputs and re-execution of prior wheel/target/closure gates. Five regression tests in existing host suite. This verifies evidence, not scan execution or native/host vulnerability coverage. No database, Supabase, Android runtime, installation or deployment changes. CI pending.
+
+[Cloud pilot actual host platform match | 2026-12-04]
+- PR #63 exact head 8d75fd1d105940623b39de1f7ff9b86b2c173d14 passed 7/7 (47206893734); merged c546657b7122726db26f6916bbacdc438d5023d7.
+- Add actual-host marker environment and full compatibility tag comparison against independently pinned approvals, using separately trusted packaging on the intended host. Preserve prior complete vulnerability/target/wheel/closure chain. Five regression tests. Strict exact tag policy with existing 1024-tag budget; no real host measurement or native dependency acceptance claimed. No database, Supabase, Android runtime, installation or deployment changes. CI pending.
