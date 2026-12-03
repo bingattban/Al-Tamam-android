@@ -19,15 +19,33 @@ REFRESH_SECONDS = 60
 TICK_SECONDS = 0.5
 
 
+class SignalStop:
+    """Main-thread signal flag: no Event lock acquisition from a handler."""
+    def __init__(self):
+        self.requested=False
+
+    def is_set(self):
+        return self.requested
+
+    def request(self, signum, frame):
+        self.requested=True
+
+    def wait(self, seconds):
+        if not self.requested:
+            time.sleep(seconds)
+        return self.requested
+
+
 def run_child(runtime, listener, *, watchdog_fd, stop, shutdown_ms=25000):
     """Return 0 only for requested, confirmed orderly shutdown after startup.
 
-    stop is a trusted threading.Event. Unhealthy observations withhold pulses;
+    stop is a trusted threading.Event or a main-thread SignalStop flag.
+    Unhealthy observations withhold pulses;
     the external supervisor decides when to terminate. Refresh failure stops
     admission and ends the process without retry or a claimed clean exit.
     """
     if (type(watchdog_fd) is not int or watchdog_fd < 3 or
-            not isinstance(stop, threading.Event) or
+            not isinstance(stop, (threading.Event, SignalStop)) or
             type(shutdown_ms) is not int or not 10 <= shutdown_ms <= 60000):
         raise ValueError('invalid child configuration')
     if not stat.S_ISFIFO(os.fstat(watchdog_fd).st_mode):
@@ -75,12 +93,9 @@ def run_signal_child(runtime, listener, *, watchdog_fd, shutdown_ms=25000):
     """Explicit main-thread entry for a trusted bootstrap. SIGTERM requests drain."""
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError('signal child requires main thread')
-    stop = threading.Event()
+    stop = SignalStop()
     previous = signal.getsignal(signal.SIGTERM)
-    # Signal handler must not acquire application locks.
-    def request_stop(signum, frame):
-        stop.set()
-    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGTERM, stop.request)
     try:
         return run_child(runtime, listener, watchdog_fd=watchdog_fd,
                          stop=stop, shutdown_ms=shutdown_ms)

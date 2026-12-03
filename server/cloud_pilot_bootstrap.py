@@ -119,7 +119,7 @@ def load_local(directory):
         raise PilotConfigRejected('pilot local configuration rejected') from None
 
 
-def run_reviewed_child(directory, *, watchdog_fd, connector):
+def run_reviewed_child(directory, *, expected_project_ref, watchdog_fd, connector):
     """Explicit child composition for a separately reviewed supervisor launch.
 
     Operator must first review the live role, HTTPS trust-anchor provenance,
@@ -129,6 +129,7 @@ def run_reviewed_child(directory, *, watchdog_fd, connector):
     runtime = sock = listener = None
     try:
         config, plan, context = load_local(directory)
+        require(type(expected_project_ref) is str and config['project_ref']==expected_project_ref)
         approval=read_approval(directory,config)
         factory=PilotConnectionFactory(trusted_project_ref=config['project_ref'],
                                        state_directory=directory,ca_sha256=plan['ca_sha256'],
