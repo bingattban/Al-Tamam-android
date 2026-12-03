@@ -22,6 +22,7 @@ import pilot_host_wheelhouse_review as wheelreview
 import pilot_host_wheel_target_review as targetreview
 import pilot_host_wheel_metadata_review as metadatareview
 import pilot_host_dependency_closure as closure
+import pilot_host_vulnerability_evidence as vuln
 
 
 class HostBundleTests(unittest.TestCase):
@@ -701,6 +702,85 @@ class DependencyClosureTests(unittest.TestCase):
                 self.assertEqual(closure.verify(fixture.wheels,approval=wheels,
                     expected_sha256=bundle.digest(wheels),closure_approval=approved,
                     closure_sha256=bundle.digest(approved)),3)
+        finally:
+            fixture.doCleanups()
+
+
+
+class VulnerabilityEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        from datetime import datetime, timezone
+        self.now=datetime(2026,12,3,12,tzinfo=timezone.utc)
+        self.links={'wheel':'a'*64,'target':'b'*64,'closure':'c'*64}
+        self.versions={'psycopg':'1.0','pyjwt':'1.0','cryptography':'1.0'}
+        self.report=dict(format=vuln.FORMAT,approvals=self.links.copy(),
+                         scanner='fixture scanner 1',advisory_source='fixture snapshot',
+                         advisories_at='2026-12-02T00:00:00Z',scanned_at='2026-12-03T00:00:00Z',
+                         raw_report_sha256='d'*64,
+                         packages={n:dict(version=v,status='scanned',findings=[])
+                                   for n,v in self.versions.items()})
+
+    def check(self):
+        data=review.canonical(self.report)
+        return vuln.verify_report(data,bundle.digest(data),links=self.links,
+                                  versions=self.versions,now=self.now)
+
+    def test_exact_fresh_evidence(self):
+        self.assertEqual(self.check(),3)
+
+    def test_digest_and_binding(self):
+        data=review.canonical(self.report)
+        with self.assertRaises(ValueError):
+            vuln.verify_report(data,'0'*64,links=self.links,versions=self.versions,now=self.now)
+        self.report['approvals']['closure']='e'*64
+        with self.assertRaisesRegex(ValueError,'binding'):
+            self.check()
+
+    def test_stale_future_and_out_of_order(self):
+        for advisory,scanned in (('2026-11-25T00:00:00Z','2026-12-03T00:00:00Z'),
+                                 ('2026-12-02T00:00:00Z','2026-12-04T00:00:00Z'),
+                                 ('2026-12-03T10:00:00Z','2026-12-02T00:00:00Z')):
+            with self.subTest(advisory=advisory,scanned=scanned):
+                self.report.update(advisories_at=advisory,scanned_at=scanned)
+                with self.assertRaisesRegex(ValueError,'stale or future'):
+                    self.check()
+
+    def test_skipped_findings_wrong_version_and_missing(self):
+        for entry in (dict(version='1.0',status='skipped',findings=[]),
+                      dict(version='1.0',status='scanned',findings=['CVE-fixture']),
+                      dict(version='2.0',status='scanned',findings=[]),
+                      dict(version='1.0',status='scanned',findings=[],ignored=['fixture'])):
+            self.report['packages']['pyjwt']=entry
+            with self.assertRaises(ValueError):
+                self.check()
+        self.report['packages'].pop('pyjwt')
+        with self.assertRaisesRegex(ValueError,'inventory'):
+            self.check()
+
+    def test_complete_offline_chain(self):
+        fixture=WheelMetadataReviewTests('test_internal_metadata_matches_approved_bytes_offline')
+        fixture.setUp()
+        try:
+            w=fixture.approval()
+            t=review.canonical(dict(format=targetreview.FORMAT,distributions=self.versions,
+                                    tags=['py3-none-any']))
+            closure_fixture=DependencyClosureTests('test_transitive_dependencies_versions_markers_and_extras')
+            closure_fixture.setUp()
+            closure_fixture.approved['roots']['psycopg']=[]
+            c=review.canonical(closure_fixture.approved)
+            self.report['approvals']={'wheel':bundle.digest(w),'target':bundle.digest(t),
+                                      'closure':bundle.digest(c)}
+            r=review.canonical(self.report)
+            kwargs=dict(wheel_approval=w,wheel_sha256=bundle.digest(w),
+                        target_approval=t,target_sha256=bundle.digest(t),
+                        closure_approval=c,closure_sha256=bundle.digest(c),
+                        report=r,report_sha256=bundle.digest(r),now=self.now)
+            with patch('socket.socket',side_effect=AssertionError('no network')), \
+                    patch('subprocess.Popen',side_effect=AssertionError('no install')):
+                self.assertEqual(vuln.verify(fixture.wheels,**kwargs),3)
+                (fixture.wheels/'extra.txt').write_text('unexpected')
+                with self.assertRaises(ValueError):
+                    vuln.verify(fixture.wheels,**kwargs)
         finally:
             fixture.doCleanups()
 
