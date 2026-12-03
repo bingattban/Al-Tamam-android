@@ -1,5 +1,7 @@
 """Offline hosting package tests; real source, no host or cloud access."""
 import ast
+import contextlib
+import os
 import io
 import json
 from pathlib import Path
@@ -96,6 +98,69 @@ class HostBundleTests(unittest.TestCase):
                     bundle.export(target,project_ref=self.ref)
             self.assertEqual(target.read_bytes(),self.data)
 
+
+    def test_file_verification_is_read_only_and_offline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target=Path(directory)/'pilot.zip'
+            target.write_bytes(self.data)
+            with patch('socket.socket',side_effect=AssertionError('offline')), \
+                    patch('subprocess.Popen',side_effect=AssertionError('no subprocess')), \
+                    patch.object(zipfile.ZipFile,'extractall',side_effect=AssertionError('no extraction')), \
+                    patch.object(zipfile.ZipFile,'extract',side_effect=AssertionError('no extraction')):
+                self.assertEqual(bundle.verify_file(target,expected_sha256=self.sha,project_ref=self.ref),self.sha)
+            self.assertEqual(target.read_bytes(),self.data)
+            self.assertEqual(list(Path(directory).iterdir()),[target])
+
+    def test_file_verification_rejects_bad_digest_project_and_corruption(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target=Path(directory)/'pilot.zip'
+            target.write_bytes(self.data)
+            for sha,ref in [('0'*64,self.ref),(self.sha,'y'*20),('bad',self.ref)]:
+                with self.subTest(sha=sha,ref=ref),self.assertRaises(ValueError):
+                    bundle.verify_file(target,expected_sha256=sha,project_ref=ref)
+            target.write_bytes(self.data+b'x')
+            with self.assertRaises(ValueError):
+                bundle.verify_file(target,expected_sha256=self.sha,project_ref=self.ref)
+
+    def test_file_verification_rejects_links_special_and_oversize(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            target=root/'pilot.zip'
+            target.write_bytes(self.data)
+            alias=root/'alias.zip'
+            alias.symlink_to(target)
+            with self.assertRaises(OSError):
+                bundle.verify_file(alias,expected_sha256=self.sha,project_ref=self.ref)
+            alias.unlink()
+            os.link(target,alias)
+            with self.assertRaises(ValueError):
+                bundle.verify_file(target,expected_sha256=self.sha,project_ref=self.ref)
+            alias.unlink()
+            os.mkfifo(alias)
+            with self.assertRaises(ValueError):
+                bundle.verify_file(alias,expected_sha256=self.sha,project_ref=self.ref)
+            alias.unlink()
+            with target.open('wb') as stream:
+                stream.truncate(bundle.MAX_ARCHIVE+1)
+            with self.assertRaises(ValueError):
+                bundle.verify_file(target,expected_sha256=self.sha,project_ref=self.ref)
+
+    def test_cli_requires_independent_digest_and_reports_only_verified_hash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target=Path(directory)/'pilot.zip'
+            target.write_bytes(self.data)
+            args=['--project-ref',self.ref,'--verify',str(target)]
+            out=io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(bundle.main(args+['--expected-sha256',self.sha]),0)
+            self.assertEqual(out.getvalue(),'PILOT_HOST_BUNDLE_VERIFIED_SHA256='+self.sha+'\n')
+            out=io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(bundle.main(args+['--expected-sha256','0'*64]),1)
+            self.assertEqual(out.getvalue(),'PILOT_HOST_BUNDLE_REJECTED\n')
+            with contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit) as failure:
+                bundle.main(args)
+            self.assertEqual(failure.exception.code,2)
 
 if __name__=='__main__':
     unittest.main()

@@ -2162,3 +2162,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot host bundle candidate | 2026-12-03]
 - PR #54 exact head 4b14288dab197f6918edc7d6c93b246d85378fe2 passed 7/7 (47133706745), PG16/17 included; merged 8b187e76dea0cf3902d7cdc8cbdf694992720e0a.
 - Add offline deterministic ZIP exporter and pinned-digest verifier for explicit runtime module allowlist, rendered unit and exact per-file manifest. Reject extras, duplicates, changed contents, project mismatch and symlink sources. Six tests include actual source syntax/import closure and private exclusive output. No credentials, dependency installation, extraction, deployment, live database calls or protected changes. Real host dependencies, evidence and network checks remain required. CI pending.
+
+[Cloud pilot host bundle independent verification | 2026-12-03]
+- PR #55 exact head 823a87fceed1f13b880646c21e7b90171d99fe3c passed all seven jobs (47151233733), PG16/17 included; merged 4e982db6b3578ae379f925bcc08aa89f2a4080fe.
+- Add read-only CLI verification requiring independently pinned SHA-256 and project ref, canonical absolute path in a trusted directory, bounded single regular file and no links or special files. Four regression tests cover offline read-only operation, invalid hash/project/corruption, links/FIFO/size and CLI exit behavior. Existing exporter and all test gates retained. No extraction, install, service execution, network or Supabase changes. Actual host and dependency review remain outstanding. CI pending.

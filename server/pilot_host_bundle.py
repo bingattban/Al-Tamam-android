@@ -133,12 +133,49 @@ def export(output, *, project_ref):
     return digest(data)
 
 
-def main(argv=None):
-    parser=argparse.ArgumentParser(description='Offline pilot hosting ZIP; no installation')
-    parser.add_argument('--project-ref',required=True)
-    parser.add_argument('--output',required=True)
-    args=parser.parse_args(argv)
+def verify_file(path, *, expected_sha256, project_ref):
+    """Read a bounded regular ZIP from a trusted directory; never extract it."""
+    target=Path(path)
+    if (not target.is_absolute() or target.suffix!='.zip' or
+        target.parent!=target.parent.resolve(strict=True)):
+        raise ValueError('canonical absolute ZIP path required')
+    directory=os.open(target.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
     try:
+        fd=os.open(target.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+        try:
+            before=os.fstat(fd)
+            if (not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or
+                not 0<before.st_size<=MAX_ARCHIVE):
+                raise ValueError('invalid archive file')
+            with os.fdopen(fd,'rb',closefd=False) as stream:
+                data=stream.read(MAX_ARCHIVE+1)
+            after=os.fstat(fd)
+            if (len(data)!=before.st_size or
+                (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=
+                (after.st_size,after.st_mtime_ns,after.st_ctime_ns)):
+                raise ValueError('archive changed during read')
+        finally:
+            os.close(fd)
+    finally:
+        os.close(directory)
+    return verify(data,expected_sha256=expected_sha256,project_ref=project_ref)
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description='Offline pilot hosting ZIP export or verification; no installation')
+    parser.add_argument('--project-ref',required=True)
+    mode=parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--output')
+    mode.add_argument('--verify')
+    parser.add_argument('--expected-sha256')
+    args=parser.parse_args(argv)
+    if (args.verify is not None)!=(args.expected_sha256 is not None):
+        parser.error('--expected-sha256 is required only with --verify')
+    try:
+        if args.verify is not None:
+            checksum=verify_file(args.verify,expected_sha256=args.expected_sha256,project_ref=args.project_ref)
+            print('PILOT_HOST_BUNDLE_VERIFIED_SHA256='+checksum)
+            return 0
         checksum=export(args.output,project_ref=args.project_ref)
     except Exception:
         print('PILOT_HOST_BUNDLE_REJECTED')
