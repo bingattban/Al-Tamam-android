@@ -159,6 +159,13 @@ def inspect_bytes(filename, data):
             set(tags) != wheel_tags(filename)):
             raise ValueError('internal wheel tags mismatch')
         verify_record(archive, entries, names[2])
+        requires_python = metadata.get_all('Requires-Python', [])
+        if len(requires_python) > 1:
+            raise ValueError('duplicate Requires-Python')
+        return dict(name=name, version=version,
+                    requires_python=str(requires_python[0]) if requires_python else '',
+                    requires_dist=[str(value) for value in metadata.get_all('Requires-Dist', [])],
+                    provides_extra=[str(value) for value in metadata.get_all('Provides-Extra', [])])
 
 
 def inspect_file(directory, filename, entry):
@@ -175,15 +182,16 @@ def inspect_file(directory, filename, entry):
         if (len(data) != entry['size'] or
             not hmac.compare_digest(hashlib.sha256(data).hexdigest(), entry['sha256'])):
             raise ValueError('wheel digest mismatch')
-        inspect_bytes(filename, data)
+        result = inspect_bytes(filename, data)
         if (fingerprint(before) != fingerprint(os.fstat(fd)) or
             fingerprint(before) != fingerprint(os.stat(filename, dir_fd=directory, follow_symlinks=False))):
             raise ValueError('wheel changed during review')
+        return result
     finally:
         os.close(fd)
 
 
-def verify(path, *, approval, expected_sha256):
+def collect(path, *, approval, expected_sha256):
     wheels = parse_approval(approval, expected_sha256)
     root = Path(path)
     if not root.is_absolute() or root != root.resolve(strict=True):
@@ -193,15 +201,19 @@ def verify(path, *, approval, expected_sha256):
         before = os.fstat(directory)
         if set(os.listdir(directory)) != wheels.keys():
             raise ValueError('wheelhouse inventory mismatch')
-        for filename, entry in sorted(wheels.items()):
-            inspect_file(directory, filename, entry)
+        evidence = [inspect_file(directory, filename, entry)
+                    for filename, entry in sorted(wheels.items())]
         if (set(os.listdir(directory)) != wheels.keys() or
             fingerprint(before) != fingerprint(os.fstat(directory)) or
             fingerprint(before) != fingerprint(os.stat(root, follow_symlinks=False))):
             raise ValueError('wheelhouse changed during review')
     finally:
         os.close(directory)
-    return len(wheels)
+    return evidence
+
+
+def verify(path, *, approval, expected_sha256):
+    return len(collect(path, approval=approval, expected_sha256=expected_sha256))
 
 
 def main(argv=None):
