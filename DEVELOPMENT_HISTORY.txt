@@ -2198,3 +2198,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot actual host platform match | 2026-12-04]
 - PR #63 exact head 8d75fd1d105940623b39de1f7ff9b86b2c173d14 passed 7/7 (47206893734); merged c546657b7122726db26f6916bbacdc438d5023d7.
 - Add actual-host marker environment and full compatibility tag comparison against independently pinned approvals, using separately trusted packaging on the intended host. Preserve prior complete vulnerability/target/wheel/closure chain. Five regression tests. Strict exact tag policy with existing 1024-tag budget; no real host measurement or native dependency acceptance claimed. No database, Supabase, Android runtime, installation or deployment changes. CI pending.
+
+[Cloud pilot native runtime review | 2026-12-04]
+- PR #64 exact head 4cacc55a07c7655498183ec19f641035e7c3ce94 passed 7/7 (47211042541); merged 2f1bb4eb2ad2e7c0a1d74d0fd74aec0ad46a845e.
+- Add independent native runtime version approval bound to exact target digest, installed inventory and runtime psycopg/libpq and both stdlib/cryptography OpenSSL APIs; reject metadata mismatch before native imports. Six regression tests, no CI gate bypass. Trusted installed venv and prior independent reviews required. No claim of libpq-linked SSL identity, file integrity, actual host acceptance or live vulnerability scanning. No database, Supabase, Android runtime, installation or deployment changes. CI pending.
