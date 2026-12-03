@@ -423,6 +423,35 @@ class FenceServiceTests(unittest.TestCase):
             self.assertEqual(claims['role'],'authenticated')
             fetch.assert_called_once()
 
+    def test_restricted_service_uses_only_wrapper_and_never_falls_back(self):
+        from unittest.mock import patch
+        with patch('jwks_https.HttpsJwksSource.__call__', return_value=self.jwks):
+            service = self.service(restricted_execution=True)
+            service.refresh_keys()
+            self.assertEqual(json.loads(service.settle(self.body,self.token()))['result'],'fenced')
+            calls = [event[0] for event in self.db.events if isinstance(event,tuple)]
+            self.assertIn(g.RESTRICTED_NORMAL_SQL,calls)
+            self.assertNotIn(g.NORMAL_SQL,calls)
+            self.db = DB(result(self.req),fail=g.RESTRICTED_NORMAL_SQL)
+            with self.assertRaises(ServiceGatewayRejected):
+                service.settle(self.body,self.token())
+            calls = [event[0] for event in self.db.events if isinstance(event,tuple)]
+            self.assertIn(g.RESTRICTED_NORMAL_SQL,calls)
+            self.assertNotIn(g.NORMAL_SQL,calls)
+            self.assertIn('rollback',self.db.events)
+            self.assertNotIn('commit',self.db.events)
+
+    def test_restricted_service_mode_is_only_trusted_startup_boolean(self):
+        from fence_service import FenceService
+        for mode in ('true',1,None):
+            with self.subTest(mode=mode), self.assertRaises(TokenRejected):
+                FenceService(self.ISSUER,connect=self.connect,revocation_path=self.path,
+                             restricted_execution=mode)
+        service = self.service(restricted_execution=True)
+        with self.assertRaises(TypeError):
+            service.settle(self.body,self.token(),restricted_execution=False)
+        self.assertFalse(self.connections)
+
     def test_revoke_invalidate_and_failed_refresh_deny_before_database(self):
         from fence_service import FenceService
         from unittest.mock import patch

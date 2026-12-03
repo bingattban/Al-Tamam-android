@@ -4,6 +4,7 @@ Construction verifies local provisioning and acquires the existing journal lease
 Only a trusted operator may refresh public keys or revoke them. The caller must
 provide an independently approved project reference, CA, connector and password
 provider. No HTTP request can select a project or trigger control-plane actions.
+The dedicated-login runtime always uses the restricted SQL entry points.
 Hard wall-clock supervision, TLS ingress and exact live privileges remain gates.
 """
 import threading
@@ -32,7 +33,7 @@ class PilotRuntime:
                                              connector=connector)
             service = FenceService(plan['issuer'], connect=connect,
                                    revocation_path=plan['revocation_path'],
-                                   max_inflight=workers)
+                                   max_inflight=workers, restricted_execution=True)
             self._host = FenceHost(service, workers=workers,
                                    response_timeout_ms=response_timeout_ms)
             self._service = service
