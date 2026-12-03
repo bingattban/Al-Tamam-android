@@ -25,6 +25,7 @@ import pilot_host_dependency_closure as closure
 import pilot_host_vulnerability_evidence as vuln
 import pilot_host_platform_match as platformmatch
 import pilot_host_native_review as nativereview
+import pilot_host_native_mappings as mappedreview
 
 
 class HostBundleTests(unittest.TestCase):
@@ -943,6 +944,93 @@ class NativeRuntimeReviewTests(unittest.TestCase):
             pq.__impl__='unknown'
             with self.assertRaises(ValueError):
                 nativereview.native_probe()
+
+
+
+class NativeMappingReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path=Path(self.tmp.name).resolve()/'lib fixture.so'
+        self.data=b'\x7fELFfixture'
+        self.path.write_bytes(self.data)
+        self.name=str(self.path)
+        self.identity=mappedreview.identity(self.path.stat())
+        self.entries={self.name:dict(size=len(self.data),sha256=bundle.digest(self.data))}
+        self.approved=dict(format=mappedreview.FORMAT,native_sha256='a'*64,files=self.entries)
+
+    def args(self):
+        data=review.canonical(self.approved)
+        return dict(approval=data,expected_sha256=bundle.digest(data),
+                    native_approval=b'fixture',native_sha256='a'*64,
+                    target_approval=b'fixture',target_sha256='b'*64)
+
+    def maps(self, suffix=None):
+        major,minor,inode=self.identity
+        row=f'1000-2000 r-xp 00000000 {major:x}:{minor:x} {inode} {self.name}'
+        return (row+(suffix or '')+'\n2000-3000 r-xp 00000000 00:00 0 [vdso]\n').encode()
+
+    def test_parse_realistic_maps_and_duplicate_segments(self):
+        data=self.maps()+self.maps()
+        self.assertEqual(mappedreview.parse_maps(data),{self.name:self.identity})
+
+    def test_reject_deleted_anonymous_writable_and_conflicting_mappings(self):
+        cases=(self.maps(' (deleted)'),
+               b'1000-2000 r-xp 00000000 00:00 0\n',
+               self.maps().replace(b'r-xp',b'rwxp'),
+               self.maps()+self.maps().replace(
+                   str(self.identity[2]).encode()+b' ',
+                   str(self.identity[2]+1).encode()+b' ',1))
+        for data in cases:
+            with self.subTest(data=data):
+                with self.assertRaises(ValueError):
+                    mappedreview.parse_maps(data)
+
+    def test_hash_real_file_and_reject_mutation_and_wrong_identity(self):
+        mappedreview.verify_file(self.name,self.entries[self.name],self.identity)
+        self.path.write_bytes(b'\x7fELFchanged')
+        with self.assertRaisesRegex(ValueError,'digest mismatch'):
+            mappedreview.verify_file(self.name,self.entries[self.name],self.identity)
+        with self.assertRaisesRegex(ValueError,'identity'):
+            mappedreview.verify_file(self.name,self.entries[self.name],
+                                     (*self.identity[:2],self.identity[2]+1))
+
+    def test_reject_symlink_and_non_elf(self):
+        link=self.path.with_name('alias.so')
+        link.symlink_to(self.path)
+        with self.assertRaisesRegex(ValueError,'noncanonical'):
+            mappedreview.verify_file(str(link),self.entries[self.name],self.identity)
+        self.path.write_bytes(b'not an ELF')
+        with self.assertRaisesRegex(ValueError,'non-ELF'):
+            mappedreview.verify_file(self.name,dict(size=10,sha256=bundle.digest(b'not an ELF')),
+                                     self.identity)
+
+    def test_bad_approval_and_binding_rejected_before_native_import(self):
+        with patch.object(nativereview,'verify',side_effect=AssertionError('no native probe')):
+            kwargs=self.args()
+            kwargs['expected_sha256']='0'*64
+            with self.assertRaisesRegex(ValueError,'digest'):
+                mappedreview.verify(**kwargs)
+            self.approved['native_sha256']='c'*64
+            with self.assertRaisesRegex(ValueError,'binding'):
+                mappedreview.verify(**self.args())
+
+    def test_complete_inventory_and_reject_changes(self):
+        observed={self.name:self.identity}
+        with patch.object(nativereview,'verify',return_value=3) as prior, \
+                patch.object(mappedreview,'read_maps',return_value=observed), \
+                patch('socket.socket',side_effect=AssertionError('no network')), \
+                patch('subprocess.Popen',side_effect=AssertionError('no subprocess')):
+            self.assertEqual(mappedreview.verify(**self.args()),1)
+            prior.assert_called_once()
+        with patch.object(nativereview,'verify',return_value=3), \
+                patch.object(mappedreview,'read_maps',return_value={}):
+            with self.assertRaisesRegex(ValueError,'inventory mismatch'):
+                mappedreview.verify(**self.args())
+        with patch.object(nativereview,'verify',return_value=3), \
+                patch.object(mappedreview,'read_maps',side_effect=[observed,{}]):
+            with self.assertRaisesRegex(ValueError,'changed during review'):
+                mappedreview.verify(**self.args())
 
 
 if __name__=='__main__':
