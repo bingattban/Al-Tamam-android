@@ -23,6 +23,7 @@ import pilot_host_wheel_target_review as targetreview
 import pilot_host_wheel_metadata_review as metadatareview
 import pilot_host_dependency_closure as closure
 import pilot_host_vulnerability_evidence as vuln
+import pilot_host_platform_match as platformmatch
 
 
 class HostBundleTests(unittest.TestCase):
@@ -781,6 +782,76 @@ class VulnerabilityEvidenceTests(unittest.TestCase):
                 (fixture.wheels/'extra.txt').write_text('unexpected')
                 with self.assertRaises(ValueError):
                     vuln.verify(fixture.wheels,**kwargs)
+        finally:
+            fixture.doCleanups()
+
+
+
+class HostPlatformMatchTests(unittest.TestCase):
+    def setUp(self):
+        fixture=DependencyClosureTests('test_transitive_dependencies_versions_markers_and_extras')
+        fixture.setUp()
+        self.closure=fixture.approved
+        self.closure['roots']['psycopg']=[]
+        self.target=dict(format=targetreview.FORMAT,
+                         distributions={'psycopg':'1.0','pyjwt':'1.0','cryptography':'1.0'},
+                         tags=['py3-none-any'])
+        self.observed=(self.closure['environment'].copy(),self.target['tags'][:])
+
+    def test_exact_environment_and_tags(self):
+        platformmatch.compare(self.closure,self.target,self.observed)
+
+    def test_each_environment_field_mismatch(self):
+        for field in self.closure['environment']:
+            with self.subTest(field=field):
+                observed=self.observed[0].copy()
+                observed[field]+='-changed'
+                with self.assertRaisesRegex(ValueError,'marker environment'):
+                    platformmatch.compare(self.closure,self.target,(observed,self.observed[1]))
+
+    def test_extra_missing_and_different_tags(self):
+        for tags in ([],['cp312-abi3-linux_x86_64'],
+                     ['cp312-abi3-linux_x86_64','py3-none-any']):
+            with self.subTest(tags=tags):
+                with self.assertRaisesRegex(ValueError,'compatibility tags'):
+                    platformmatch.compare(self.closure,self.target,(self.observed[0],tags))
+
+    def test_snapshot_uses_trusted_packaging_and_bounded_tags(self):
+        from packaging.tags import Tag
+        with patch('packaging.markers.default_environment',return_value=self.observed[0]), \
+                patch('packaging.tags.sys_tags',return_value=iter([Tag('py3','none','any')])):
+            self.assertEqual(platformmatch.snapshot(),self.observed)
+        with patch('packaging.markers.default_environment',return_value=self.observed[0]), \
+                patch('packaging.tags.sys_tags',return_value=iter(
+                    Tag('py3','none','test'+str(i)) for i in range(targetreview.MAX_TAGS+1))):
+            with self.assertRaisesRegex(ValueError,'tag budget'):
+                platformmatch.snapshot()
+
+    def test_full_chain_and_host_mismatch(self):
+        fixture=WheelMetadataReviewTests('test_internal_metadata_matches_approved_bytes_offline')
+        fixture.setUp()
+        try:
+            vr=VulnerabilityEvidenceTests('test_exact_fresh_evidence')
+            vr.setUp()
+            w=fixture.approval()
+            t=review.canonical(self.target)
+            c=review.canonical(self.closure)
+            vr.report['approvals']={'wheel':bundle.digest(w),'target':bundle.digest(t),
+                                    'closure':bundle.digest(c)}
+            r=review.canonical(vr.report)
+            kwargs=dict(wheel_approval=w,wheel_sha256=bundle.digest(w),
+                        target_approval=t,target_sha256=bundle.digest(t),
+                        closure_approval=c,closure_sha256=bundle.digest(c),
+                        report=r,report_sha256=bundle.digest(r),now=vr.now)
+            with patch.object(platformmatch,'snapshot',return_value=self.observed):
+                self.assertEqual(platformmatch.verify(fixture.wheels,**kwargs),3)
+                (fixture.wheels/'extra.txt').write_text('unexpected')
+                with self.assertRaises(ValueError):
+                    platformmatch.verify(fixture.wheels,**kwargs)
+            with patch.object(platformmatch,'snapshot',return_value=(self.observed[0],[])), \
+                    patch.object(vuln,'verify',side_effect=AssertionError('must reject host first')):
+                with self.assertRaisesRegex(ValueError,'compatibility tags'):
+                    platformmatch.verify(fixture.wheels,**kwargs)
         finally:
             fixture.doCleanups()
 
