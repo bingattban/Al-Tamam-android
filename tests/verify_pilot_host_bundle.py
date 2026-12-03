@@ -26,6 +26,7 @@ import pilot_host_vulnerability_evidence as vuln
 import pilot_host_platform_match as platformmatch
 import pilot_host_native_review as nativereview
 import pilot_host_native_mappings as mappedreview
+import pilot_host_installed_files as installedreview
 
 
 class HostBundleTests(unittest.TestCase):
@@ -1031,6 +1032,108 @@ class NativeMappingReviewTests(unittest.TestCase):
                 patch.object(mappedreview,'read_maps',side_effect=[observed,{}]):
             with self.assertRaisesRegex(ValueError,'changed during review'):
                 mappedreview.verify(**self.args())
+
+
+
+class InstalledFilesReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name).resolve()/'site-packages'
+        self.root.mkdir()
+        self.pkg=self.root/'sample'
+        self.pkg.mkdir()
+        self.file=self.pkg/'__init__.py'
+        self.data=b'VALUE = 1\n'
+        self.file.write_bytes(self.data)
+        self.empty=self.pkg/'py.typed'
+        self.empty.write_bytes(b'')
+        self.approved=dict(format=installedreview.FORMAT,mappings_sha256='a'*64,
+                           roots=[str(self.root)],directories=sorted([str(self.root),str(self.pkg)]),
+                           files={str(self.file):dict(size=len(self.data),sha256=bundle.digest(self.data)),
+                                  str(self.empty):dict(size=0,sha256=bundle.digest(b''))})
+
+    def args(self):
+        data=review.canonical(self.approved)
+        return dict(approval=data,expected_sha256=bundle.digest(data),mappings_approval=b'fixture',
+                    mappings_sha256='a'*64,native_approval=b'fixture',native_sha256='b'*64,
+                    target_approval=b'fixture',target_sha256='c'*64)
+
+    def check(self):
+        with patch.object(installedreview,'current_roots',return_value=[str(self.root)]), \
+                patch.object(mappedreview,'verify',return_value=1):
+            return installedreview.verify(**self.args())
+
+    def test_exact_inventory_and_empty_file(self):
+        with patch('socket.socket',side_effect=AssertionError('no network')), \
+                patch('subprocess.Popen',side_effect=AssertionError('no subprocess')):
+            self.assertEqual(self.check(),2)
+
+    def test_modified_missing_and_extra_files(self):
+        self.file.write_bytes(b'VALUE = 2\n')
+        with self.assertRaisesRegex(ValueError,'digest mismatch'):
+            self.check()
+        self.file.write_bytes(self.data)
+        self.empty.unlink()
+        with self.assertRaisesRegex(ValueError,'inventory mismatch'):
+            self.check()
+        self.empty.write_bytes(b'')
+        (self.pkg/'unexpected.py').write_bytes(b'')
+        with self.assertRaisesRegex(ValueError,'inventory mismatch'):
+            self.check()
+
+    def test_reject_links_and_extra_directory(self):
+        link=self.pkg/'alias'
+        link.symlink_to(self.file)
+        with self.assertRaisesRegex(ValueError,'link or special'):
+            self.check()
+        link.unlink()
+        os.link(self.file,link)
+        with self.assertRaisesRegex(ValueError,'link or special'):
+            self.check()
+        link.unlink()
+        link.mkdir()
+        with self.assertRaisesRegex(ValueError,'inventory mismatch'):
+            self.check()
+
+    def test_reject_bad_digest_binding_and_parent(self):
+        kwargs=self.args()
+        kwargs['expected_sha256']='0'*64
+        with self.assertRaisesRegex(ValueError,'digest'):
+            installedreview.verify(**kwargs)
+        self.approved['mappings_sha256']='0'*64
+        with self.assertRaisesRegex(ValueError,'binding'):
+            self.check()
+        self.approved['mappings_sha256']='a'*64
+        self.approved['files'][str(self.root.parent/'outside')]=dict(size=0,sha256='0'*64)
+        with self.assertRaisesRegex(ValueError,'entry'):
+            self.check()
+
+    def test_native_gate_not_called_until_files_verified(self):
+        self.file.write_bytes(b'VALUE = 2\n')
+        with patch.object(installedreview,'current_roots',return_value=[str(self.root)]), \
+                patch.object(mappedreview,'verify',side_effect=AssertionError('premature native imports')):
+            with self.assertRaisesRegex(ValueError,'digest mismatch'):
+                installedreview.verify(**self.args())
+
+    def test_reject_change_during_native_review(self):
+        def change(**kwargs):
+            self.file.write_bytes(b'changed')
+            return 1
+        with patch.object(installedreview,'current_roots',return_value=[str(self.root)]), \
+                patch.object(mappedreview,'verify',side_effect=change):
+            with self.assertRaisesRegex(ValueError,'changed during native review'):
+                installedreview.verify(**self.args())
+
+    def test_manifest_read_and_symlink_rejected(self):
+        data=review.canonical(self.approved)
+        path=self.root.parent/'approval.json'
+        path.write_bytes(data)
+        self.assertEqual(installedreview.read_manifest(str(path)),data)
+        link=path.with_name('alias.json')
+        link.symlink_to(path)
+        with self.assertRaises(ValueError):
+            installedreview.read_manifest(str(link))
 
 
 if __name__=='__main__':
