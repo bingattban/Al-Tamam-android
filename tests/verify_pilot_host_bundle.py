@@ -21,6 +21,7 @@ import pilot_host_dependency_review as review
 import pilot_host_wheelhouse_review as wheelreview
 import pilot_host_wheel_target_review as targetreview
 import pilot_host_wheel_metadata_review as metadatareview
+import pilot_host_dependency_closure as closure
 
 
 class HostBundleTests(unittest.TestCase):
@@ -620,6 +621,88 @@ class WheelMetadataReviewTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(metadatareview.main(args),1)
             self.assertEqual(out.getvalue(),'PILOT_WHEEL_METADATA_REVIEW_REJECTED\n')
+
+
+class DependencyClosureTests(unittest.TestCase):
+    def setUp(self):
+        self.env=dict(implementation_name='cpython',implementation_version='3.12.3',
+                      os_name='posix',platform_machine='x86_64',platform_release='6.8',
+                      platform_system='Linux',platform_version='test',
+                      python_full_version='3.12.3',platform_python_implementation='CPython',
+                      python_version='3.12',sys_platform='linux')
+        self.approved=dict(format=closure.FORMAT,environment=self.env,
+                           roots={'psycopg':['binary'],'pyjwt':[],'cryptography':[]})
+        self.items=[
+            self.item('psycopg','3.2.0',['psycopg-binary==3.2.0; extra == "binary"',
+                                        'typing-extensions; python_version < "3.10"'],['binary']),
+            self.item('psycopg-binary','3.2.0'),
+            self.item('pyjwt','2.10.0'),
+            self.item('cryptography','44.0.0',['cffi>=1.16']),
+            self.item('cffi','1.17.0',['pycparser']),
+            self.item('pycparser','2.22')]
+
+    def item(self,name,version,requires=None,extras=None,python='>=3.9'):
+        return dict(name=name,version=version,requires_dist=requires or [],
+                    provides_extra=extras or [],requires_python=python)
+
+    def test_transitive_dependencies_versions_markers_and_extras(self):
+        data=review.canonical(self.approved)
+        approved=closure.load_review(data,bundle.digest(data))
+        self.assertEqual(closure.verify_closure(self.items,approved),6)
+
+    def test_missing_conflicting_and_unreachable_dependencies(self):
+        with self.assertRaisesRegex(ValueError,'missing'):
+            closure.verify_closure(self.items[:-1],self.approved)
+        self.items[-1]['version']='2.22'
+        self.items[4]['version']='1.15'
+        with self.assertRaisesRegex(ValueError,'version mismatch'):
+            closure.verify_closure(self.items,self.approved)
+        self.items[4]['version']='1.17.0'
+        with self.assertRaisesRegex(ValueError,'unreachable'):
+            closure.verify_closure(self.items+[self.item('unexpected','1.0')],self.approved)
+
+    def test_python_constraint_and_direct_url_rejected(self):
+        self.items[0]['requires_python']='>=3.13'
+        with self.assertRaisesRegex(ValueError,'Requires-Python'):
+            closure.verify_closure(self.items,self.approved)
+        self.items[0]['requires_python']='>=3.9'
+        self.items[0]['requires_dist'].append('bad @ https://example.invalid/pkg.whl')
+        with self.assertRaisesRegex(ValueError,'direct URL'):
+            closure.verify_closure(self.items,self.approved)
+
+    def test_extra_propagation_and_cycles(self):
+        self.items[4]['requires_dist']=['pycparser[fast]']
+        self.items[5]['provides_extra']=['fast']
+        self.items[5]['requires_dist']=['cffi; extra == "fast"']
+        self.assertEqual(closure.verify_closure(self.items,self.approved),6)
+        self.items[5]['provides_extra']=[]
+        with self.assertRaisesRegex(ValueError,'extra not provided'):
+            closure.verify_closure(self.items,self.approved)
+
+    def test_review_digest_environment_and_roots_fail_closed(self):
+        data=review.canonical(self.approved)
+        with self.assertRaises(ValueError):
+            closure.load_review(data,'0'*64)
+        self.env.pop('sys_platform')
+        data=review.canonical(self.approved)
+        with self.assertRaises(ValueError):
+            closure.load_review(data,bundle.digest(data))
+
+    def test_integrated_verified_wheel_inventory(self):
+        # Existing fixture generates valid, fully recorded archives for all roots.
+        fixture=WheelMetadataReviewTests('test_internal_metadata_matches_approved_bytes_offline')
+        fixture.setUp()
+        try:
+            self.approved['roots']['psycopg']=[]
+            approved=review.canonical(self.approved)
+            wheels=fixture.approval()
+            with patch('socket.socket',side_effect=AssertionError('no network')), \
+                    patch('subprocess.Popen',side_effect=AssertionError('no install')):
+                self.assertEqual(closure.verify(fixture.wheels,approval=wheels,
+                    expected_sha256=bundle.digest(wheels),closure_approval=approved,
+                    closure_sha256=bundle.digest(approved)),3)
+        finally:
+            fixture.doCleanups()
 
 
 if __name__=='__main__':
