@@ -488,9 +488,19 @@ class WheelMetadataReviewTests(unittest.TestCase):
         target=self.wheels/'psycopg-1.0-py3-none-any.whl'
         data=target.read_bytes()
         target.write_bytes(b'x'+data[1:])
-        with patch.object(metadatareview,'inspect_bytes',side_effect=AssertionError('unverified bytes')):
-            with self.assertRaises(ValueError):
+        # Earlier valid wheels must still undergo their real metadata checks.
+        # Only the altered wheel must never reach the archive parser.
+        original_inspect=metadatareview.inspect_bytes
+
+        def inspect_checked(filename, payload):
+            self.assertNotEqual(filename,target.name,'unverified bytes reached parser')
+            return original_inspect(filename,payload)
+
+        with patch.object(metadatareview,'inspect_bytes',side_effect=inspect_checked) as inspect:
+            with self.assertRaisesRegex(ValueError,'wheel digest mismatch'):
                 self.verify()
+            self.assertEqual([call.args[0] for call in inspect.call_args_list],
+                             [name for name in sorted(self.entries) if name < target.name])
         bad=b'not a wheel'
         target.write_bytes(bad)
         self.entries[target.name]={'size':len(bad),'sha256':bundle.digest(bad)}
