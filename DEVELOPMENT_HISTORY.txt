@@ -2158,3 +2158,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot host unit candidate | 2026-12-03]
 - PR #53 exact head 048d6d8c5a4c0cb9b7927c249a8fc7a53ca35f51 passed 7/7 (47118452504), PG16/17 included; merged fc5be339f5cdb856e297968ce13fa3dfb6f7b989.
 - Render deterministic reviewed systemd unit candidate for an explicit validated project reference; fixed non-root user/code/state, private modes, capability removal, filesystem and process containment, mixed cgroup shutdown, no restart/boot enablement. Six offline contract tests, existing guide updated. No host installation, service start, Supabase operation or protected changes. Real systemd verification, resource limits, dependencies and hosted evidence remain required. CI pending.
+
+[Cloud pilot host bundle candidate | 2026-12-03]
+- PR #54 exact head 4b14288dab197f6918edc7d6c93b246d85378fe2 passed 7/7 (47133706745), PG16/17 included; merged 8b187e76dea0cf3902d7cdc8cbdf694992720e0a.
+- Add offline deterministic ZIP exporter and pinned-digest verifier for explicit runtime module allowlist, rendered unit and exact per-file manifest. Reject extras, duplicates, changed contents, project mismatch and symlink sources. Six tests include actual source syntax/import closure and private exclusive output. No credentials, dependency installation, extraction, deployment, live database calls or protected changes. Real host dependencies, evidence and network checks remain required. CI pending.
