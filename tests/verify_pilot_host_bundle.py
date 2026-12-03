@@ -14,6 +14,7 @@ import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'server'))
 import pilot_host_bundle as bundle
+import pilot_host_dependency_review as review
 
 
 class HostBundleTests(unittest.TestCase):
@@ -161,6 +162,86 @@ class HostBundleTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit) as failure:
                 bundle.main(args)
             self.assertEqual(failure.exception.code,2)
+
+class DependencyReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        for name,version in [('psycopg','3.0'),('PyJWT','2.0'),('cryptography','40.0'),('cffi','1.0')]:
+            self.distribution(name,version)
+
+    def distribution(self,name,version):
+        directory=self.root/(name+'-'+version+'.dist-info')
+        directory.mkdir()
+        (directory/'METADATA').write_text('Metadata-Version: 2.1\nName: '+name+'\nVersion: '+version+'\n',encoding='utf-8')
+        return directory
+
+    def snapshot(self):
+        return review.snapshot([self.root,self.root],python_version='3.12.0',openssl_version='test OpenSSL')
+
+    def test_exact_inventory_and_independent_approval(self):
+        evidence=self.snapshot()
+        self.assertEqual(evidence['distributions'],{'cffi':'1.0','cryptography':'40.0','psycopg':'3.0','pyjwt':'2.0'})
+        approved=review.canonical(evidence)
+        review.compare(evidence,approved,bundle.digest(approved))
+        with self.assertRaises(ValueError):
+            review.compare(evidence,approved,'0'*64)
+        changed=dict(evidence,python='3.13.0')
+        with self.assertRaises(ValueError):
+            review.compare(changed,approved,bundle.digest(approved))
+
+    def test_unapproved_extra_and_duplicate_distribution(self):
+        evidence=self.snapshot()
+        approved=review.canonical(evidence)
+        self.distribution('extra','1.0')
+        with self.assertRaises(ValueError):
+            review.compare(self.snapshot(),approved,bundle.digest(approved))
+        self.distribution('pyjwt','3.0')
+        with self.assertRaises(ValueError):
+            self.snapshot()
+
+    def test_missing_required_distribution(self):
+        empty=self.root/'empty'
+        empty.mkdir()
+        with self.assertRaises(ValueError):
+            review.inventory([empty])
+
+    def test_approval_file_rejects_links_and_oversize(self):
+        path=self.root/'approval.json'
+        data=review.canonical(self.snapshot())
+        path.write_bytes(data)
+        self.assertEqual(review.read_approval(path),data)
+        link=self.root/'alias.json'
+        link.symlink_to(path)
+        with self.assertRaises(ValueError):
+            review.read_approval(link)
+        link.unlink()
+        os.link(path,link)
+        with self.assertRaises(ValueError):
+            review.read_approval(path)
+        link.unlink()
+        path.write_bytes(b'x'*(review.MAX_APPROVAL+1))
+        with self.assertRaises(ValueError):
+            review.read_approval(path)
+
+    def test_cli_fail_closed_and_no_external_actions(self):
+        observed=self.snapshot()
+        approved=review.canonical(observed)
+        path=self.root/'approval.json'
+        path.write_bytes(approved)
+        args=['--approval',str(path),'--expected-sha256',bundle.digest(approved)]
+        with patch.object(review,'current_snapshot',return_value=observed), \
+                patch('socket.socket',side_effect=AssertionError('no network')), \
+                patch('subprocess.Popen',side_effect=AssertionError('no subprocess')), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(review.main(args),0)
+            self.assertIn('PACKAGE_INTEGRITY_AND_DEPLOYMENT_NOT_VERIFIED',out.getvalue())
+        with patch.object(review,'current_snapshot',side_effect=ValueError('unsafe environment')), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(review.main(args),1)
+            self.assertEqual(out.getvalue(),'PILOT_DEPENDENCY_REVIEW_REJECTED\n')
+
 
 if __name__=='__main__':
     unittest.main()
