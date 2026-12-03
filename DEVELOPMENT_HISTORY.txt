@@ -2206,3 +2206,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot native executable backing file integrity | 2026-12-04]
 - PR #65 exact head 917e8b4c1f008b787670402fa46de31e7abb5135 passed 7/7 (47215013398); merged 0c228fbb9111de76c6ca682720a743c9e95130d6.
 - Add independently pinned native mapping file inventory linked to native approval, rerun prior native version gate, compare actual Linux executable backing file paths/devices/inodes, stream SHA-256 and reject unknown/deleted/writable executable mappings and inventory changes. Six regression tests, Arabic guide and history. Review occurs after imports in trusted venv; no claim of memory integrity, complete link graph, later-loaded libraries or pure Python installed file integrity. No database, Supabase, Android runtime, workflow, installation or deployment changes. CI pending.
+
+[Cloud pilot installed dependency file integrity | 2026-12-04]
+- PR #66 exact head bd652c40333dcefd5ed735783da0385379e2f9fc passed 7/7 (47219985995); merged 50d6ed1ebc67a345c842b91a835249e5db9339e0.
+- Add independently pinned exact site-packages file/directory inventory, bounded streaming SHA-256 and immutable-tree checks before/after prior native mapping gate. Seven regression tests and Arabic guide. Strict Linux isolated venv with bytecode writes disabled; trusted startup and frozen paths required. No claim of startup trust, files outside site-packages, host acceptance or deployment. No database, Supabase, Android runtime, workflow or installation changes. CI pending.
