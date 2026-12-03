@@ -174,7 +174,7 @@ class BootstrapTests(unittest.TestCase):
                 patch.object(self.boot.socket,'socket') as sock, \
                 patch.object(self.boot,'PilotListener') as listener, \
                 patch.object(self.boot,'run_signal_child',return_value=0) as run:
-            self.assertEqual(self.boot.run_reviewed_child(str(self.directory),
+            self.assertEqual(self.boot.run_reviewed_child(str(self.directory),expected_project_ref='x'*20,
                                watchdog_fd=5,connector=connector),0)
             review.assert_called_once()
             self.assertIs(review.call_args.args[0],factory.return_value)
@@ -199,8 +199,18 @@ class BootstrapTests(unittest.TestCase):
                 patch.object(self.boot,'review_connection',side_effect=self.boot.PilotConfigRejected('rejected')), \
                 patch.object(self.boot,'PilotRuntime') as runtime, \
                 patch.object(self.boot.socket,'socket') as sock:
-            self.assertEqual(self.boot.run_reviewed_child(str(self.directory),
+            self.assertEqual(self.boot.run_reviewed_child(str(self.directory),expected_project_ref='x'*20,
                              watchdog_fd=5,connector=Mock()),1)
+            runtime.assert_not_called()
+            sock.assert_not_called()
+
+    def test_explicit_project_mismatch_rejects_before_connection(self):
+        with patch.object(self.boot,'PilotConnectionFactory') as factory, \
+                patch.object(self.boot,'PilotRuntime') as runtime, \
+                patch.object(self.boot.socket,'socket') as sock:
+            self.assertEqual(self.boot.run_reviewed_child(str(self.directory),
+                             expected_project_ref='y'*20,watchdog_fd=5,connector=Mock()),1)
+            factory.assert_not_called()
             runtime.assert_not_called()
             sock.assert_not_called()
 
@@ -211,7 +221,7 @@ class BootstrapTests(unittest.TestCase):
                 patch.object(self.boot.socket,'socket') as sock, \
                 patch.object(self.boot,'run_signal_child') as run:
             sock.return_value.bind.side_effect=OSError('private bind failure')
-            self.assertEqual(self.boot.run_reviewed_child(str(self.directory),
+            self.assertEqual(self.boot.run_reviewed_child(str(self.directory),expected_project_ref='x'*20,
                                watchdog_fd=5,connector=Mock()),1)
             sock.return_value.close.assert_called_once()
             runtime.return_value.shutdown.assert_called_once_with(timeout_ms=0)

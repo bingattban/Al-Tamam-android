@@ -87,12 +87,24 @@ class ChildLoopTests(unittest.TestCase):
         self.assertEqual(self.run_loop(),1)
         self.listener.shutdown.assert_called_once()
 
+    def test_signal_flag_has_no_event_lock_and_wait_is_bounded(self):
+        stop=child.SignalStop()
+        with patch.object(child.time,'sleep',side_effect=lambda _:stop.request(signal.SIGTERM,None)) as sleep:
+            self.assertTrue(stop.wait(child.TICK_SECONDS))
+            sleep.assert_called_once_with(child.TICK_SECONDS)
+            self.assertTrue(stop.wait(child.TICK_SECONDS))
+            sleep.assert_called_once()
+
     def test_signal_wrapper_restores_handler(self):
         original=signal.getsignal(signal.SIGTERM)
         with patch.object(child,'run_child',return_value=1) as run:
             self.assertEqual(child.run_signal_child(self.runtime,self.listener,
                                   watchdog_fd=self.wr),1)
-            self.assertIsInstance(run.call_args.kwargs['stop'],threading.Event)
+            stop=run.call_args.kwargs['stop']
+            self.assertIsInstance(stop,child.SignalStop)
+            self.assertFalse(stop.is_set())
+            stop.request(signal.SIGTERM,None)
+            self.assertTrue(stop.wait(0))
         self.assertEqual(signal.getsignal(signal.SIGTERM),original)
 
 
