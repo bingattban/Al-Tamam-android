@@ -81,6 +81,42 @@ class LoaderCacheTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'conflicting'):
             review.required_targets({'/a': [['lib.so', '/b']], '/c': [['lib.so', '/d']]})
 
+    def check_abi(self, machine, flags):
+        # Minimal ELF64 header: graph.machine verifies class, endian, type,
+        # architecture and stable file identity without loading the library.
+        ident = b'\x7fELF\x02\x01\x01' + bytes(9)
+        self.target.write_bytes(review.loader.ELF_HEADER.pack(
+            ident, 3, machine, 1, 0, 0, 0, 0, 64, 56, 0, 0, 0, 0))
+        rows = {'lib.so': [(str(self.alias), flag, 0, 0) for flag in flags]}
+        aliases = review.inspect_targets(rows, self.targets, self.venv)
+        with patch('subprocess.Popen', side_effect=AssertionError('no execution')), \
+                patch('socket.socket', side_effect=AssertionError('no network')):
+            review.inspect_abi(rows, self.targets, aliases)
+
+    def test_x86_64_native_cache_flag(self):
+        self.check_abi(62, [0x0303])
+
+    def test_aarch64_native_cache_flag(self):
+        self.check_abi(183, [0x0A03])
+
+    def test_cross_architecture_cache_flags(self):
+        for machine, flag in ((62, 0x0A03), (183, 0x0303)):
+            with self.subTest(machine=machine), self.assertRaisesRegex(ValueError, 'ABI flag'):
+                self.check_abi(machine, [flag])
+
+    def test_generic_and_unknown_cache_flags(self):
+        for flag in (0x0003, 0x0803, 0x0301, 0x10303):
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, 'ABI flag'):
+                self.check_abi(62, [flag])
+
+    def test_conflicting_duplicate_abi_flags(self):
+        with self.assertRaisesRegex(ValueError, 'ABI flag'):
+            self.check_abi(62, [0x0303, 0x0A03])
+
+    def test_unsupported_elf_machine(self):
+        with self.assertRaisesRegex(ValueError, 'architecture'):
+            self.check_abi(40, [0x0303])
+
     def test_cache_digest(self):
         path = self.target.with_name('ld.so.cache')
         raw = cache(self.rows)
