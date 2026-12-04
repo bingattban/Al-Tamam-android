@@ -1,8 +1,11 @@
 """Fail-closed sibling-job gate: never upload the APK while another gate is pending."""
+import http.client
 import json
 import os
+import ssl
 import sys
 import time
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 REQUIRED = ("android-core", "postgres-acceptance / postgres-acceptance")
@@ -45,6 +48,75 @@ def gate_names(required, env):
     return tuple("full / " + name for name in required)
 
 
+MAX_CONSECUTIVE_RETRIES = 4
+RETRYABLE_HTTP = frozenset((408, 429, 500, 502, 503, 504))
+
+
+def retry_delay(exc, failures):
+    """Retry only transport failures and explicitly transient HTTP statuses."""
+    delay = 10 * 2 ** (failures - 1)
+    if isinstance(exc, HTTPError):
+        code = exc.code
+        headers = exc.headers or {}
+        rate_limited = code == 403 and (headers.get("X-RateLimit-Remaining") == "0"
+                                        or headers.get("Retry-After") is not None)
+        if code not in RETRYABLE_HTTP and not rate_limited:
+            return None
+        if rate_limited or code == 429:
+            delay = max(delay, 60)
+        retry_after = headers.get("Retry-After", "")
+        if retry_after.isascii() and retry_after.isdecimal() and len(retry_after) <= 10:
+            delay = max(delay, int(retry_after))
+        reset = headers.get("X-RateLimit-Reset", "")
+        if headers.get("X-RateLimit-Remaining") == "0" and reset.isascii() and reset.isdecimal() and len(reset) <= 12:
+            delay = max(delay, int(reset) - int(time.time()) + 1)
+        return delay
+    if isinstance(exc, (URLError, TimeoutError, ConnectionError, http.client.RemoteDisconnected,
+                        http.client.IncompleteRead)):
+        # Certificate verification failures are not transient transport failures.
+        if isinstance(getattr(exc, "reason", exc), ssl.SSLCertVerificationError):
+            return None
+        return delay
+    return None
+
+
+def wait_for_gates(request, run_id, attempt, required, *, timeout=1800):
+    start = time.monotonic()
+    deadline = start + timeout
+    failures = 0
+    while time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            with urlopen(request, timeout=min(20, remaining)) as response:
+                payload = json.load(response)
+        except (URLError, TimeoutError, ConnectionError, http.client.IncompleteRead) as exc:
+            failures += 1
+            label = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
+            delay = retry_delay(exc, failures)
+            if isinstance(exc, HTTPError):
+                exc.close()
+            if delay is None or failures > MAX_CONSECUTIVE_RETRIES:
+                raise OSError(f"GitHub jobs API {label}; retry refused or exhausted") from None
+            if delay >= deadline - time.monotonic():
+                raise TimeoutError(f"GitHub jobs API {label}; retry exceeds gate deadline") from None
+            print(f"CI_RECOVERY: GitHub jobs API {label}; retry {failures}/{MAX_CONSECUTIVE_RETRIES} in {delay}s", flush=True)
+            time.sleep(delay)
+            continue
+        # Invalid evidence and failed jobs are deliberately outside retry handling.
+        pending = evaluate(payload, run_id, attempt, required)
+        if time.monotonic() >= deadline:
+            break
+        failures = 0
+        if not pending:
+            print(f"PASS: all sibling gates succeeded; CI_TIMING gate-wait {time.monotonic()-start:.3f} seconds")
+            return
+        print("Awaiting current-attempt gates: " + ", ".join(pending), flush=True)
+        time.sleep(min(10, max(0, deadline - time.monotonic())))
+    raise TimeoutError("Sibling gates not confirmed; use Re-run all jobs, not a partial retry")
+
+
 def main():
     required = REQUIRED
     if sys.argv[1:] == ["--parallel"]:
@@ -62,22 +134,13 @@ def main():
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    start = time.monotonic()
-    deadline = start + 1800
-    while time.monotonic() < deadline:
-        with urlopen(request, timeout=20) as response:
-            pending = evaluate(json.load(response), run_id, attempt, required)
-        if not pending:
-            print(f"PASS: all sibling gates succeeded; CI_TIMING gate-wait {time.monotonic()-start:.3f} seconds")
-            return
-        print("Awaiting current-attempt gates: " + ", ".join(pending), flush=True)
-        time.sleep(10)
-    raise TimeoutError("Sibling gates not confirmed; use Re-run all jobs, not a partial retry")
+    wait_for_gates(request, run_id, attempt, required)
 
 
 if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        print(f"FAIL: sibling gate not confirmed ({type(exc).__name__}); no APK publication. Re-run all jobs.", file=sys.stderr)
+        detail = str(exc) if isinstance(exc, OSError) and str(exc).startswith("GitHub jobs API ") else type(exc).__name__
+        print(f"FAIL: sibling gate not confirmed ({detail}); no APK publication. Re-run all jobs.", file=sys.stderr)
         sys.exit(1)

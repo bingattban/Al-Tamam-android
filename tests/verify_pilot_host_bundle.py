@@ -29,6 +29,7 @@ import pilot_host_native_mappings as mappedreview
 import pilot_host_installed_files as installedreview
 import pilot_host_external_preflight as startupreview
 import pilot_host_interpreter_entrypoints as entryreview
+import pilot_host_stdlib_review as stdlibreview
 
 
 class HostBundleTests(unittest.TestCase):
@@ -1316,6 +1317,101 @@ class InterpreterEntrypointTests(unittest.TestCase):
             self.binary.write_bytes(b'changed')
             return 1
         with self.assertRaisesRegex(ValueError, 'changed during preflight'):
+            self.check(side_effect=change)
+
+
+
+class StdlibReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        self.prefix = self.base / 'venv'
+        self.prefix.mkdir()
+        self.root = self.base / 'lib' / f'python{sys.version_info.major}.{sys.version_info.minor}'
+        self.root.mkdir(parents=True)
+        self.data = b'# reviewed fixture\n'
+        for name in stdlibreview.REQUIRED:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(self.data)
+        self.approved = dict(format=stdlibreview.FORMAT, venv=str(self.prefix),
+                             interpreter_sha256='a'*64, roots=[str(self.root)],
+                             directories=sorted([str(self.root)] + [str(p) for p in self.root.rglob('*')
+                                                                     if p.is_dir()]),
+                             files={str(p): dict(size=len(self.data), sha256=bundle.digest(self.data))
+                                    for p in self.root.rglob('*') if p.is_file()})
+
+    def args(self):
+        data = review.canonical(self.approved)
+        return dict(venv=str(self.prefix), config_sha256='b'*64, approval=b'fixture',
+                    expected_sha256='c'*64, mappings_sha256='d'*64,
+                    interpreter_approval=b'fixture', interpreter_sha256='a'*64,
+                    stdlib_approval=data, stdlib_sha256=bundle.digest(data))
+
+    def check(self, args=None, side_effect=None):
+        with patch.object(startupreview, 'external_context'), \
+                patch.object(entryreview, 'verify', return_value=1, side_effect=side_effect), \
+                patch('socket.socket', side_effect=AssertionError('no network')), \
+                patch('subprocess.Popen', side_effect=AssertionError('no candidate execution')):
+            return stdlibreview.verify(**(self.args() if args is None else args))
+
+    def test_exact_inventory(self):
+        self.assertEqual(self.check(), 1)
+
+    def test_modified_file_before_interpreter_review(self):
+        (self.root / 'os.py').write_bytes(b'X' * len(self.data))
+        with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+            self.check(side_effect=AssertionError('premature interpreter review'))
+
+    def test_missing_and_extra_files_or_directories(self):
+        path = self.root / 'os.py'
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, 'inventory mismatch'):
+            self.check()
+        path.write_bytes(self.data)
+        extra = self.root / 'extra'
+        extra.mkdir()
+        with self.assertRaisesRegex(ValueError, 'inventory mismatch'):
+            self.check()
+        extra.rmdir()
+        extra.write_bytes(b'')
+        with self.assertRaisesRegex(ValueError, 'inventory mismatch'):
+            self.check()
+
+    def test_links_rejected(self):
+        (self.root / 'alias').symlink_to(self.root / 'os.py')
+        with self.assertRaisesRegex(ValueError, 'link or special'):
+            self.check()
+
+    def test_digest_and_interpreter_binding(self):
+        args = self.args()
+        args['stdlib_sha256'] = '0'*64
+        with self.assertRaisesRegex(ValueError, 'approval digest'):
+            self.check(args)
+        self.approved['interpreter_sha256'] = 'e'*64
+        with self.assertRaisesRegex(ValueError, 'interpreter binding'):
+            self.check()
+
+    def test_required_files_and_overlapping_roots(self):
+        entry = self.approved['files'].pop(str(self.root / 'site.py'))
+        with self.assertRaisesRegex(ValueError, 'missing required'):
+            self.check()
+        self.approved['files'][str(self.root / 'site.py')] = entry
+        replacement = str(self.prefix / self.root.name)
+        self.approved['roots'] = [replacement]
+        self.approved['directories'] = sorted(p.replace(str(self.root), replacement, 1)
+                                              for p in self.approved['directories'])
+        self.approved['files'] = {p.replace(str(self.root), replacement, 1): e
+                                  for p, e in self.approved['files'].items()}
+        with self.assertRaisesRegex(ValueError, 'overlapping stdlib root'):
+            self.check()
+
+    def test_change_during_interpreter_review(self):
+        def change(**kwargs):
+            (self.root / 'os.py').write_bytes(b'changed')
+            return 1
+        with self.assertRaisesRegex(ValueError, 'changed during interpreter review'):
             self.check(side_effect=change)
 
 
