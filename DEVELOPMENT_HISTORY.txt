@@ -2248,3 +2248,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot glibc cache entry comparison | 2026-12-04]
 - PR #75 exact head e2a543e15ca97a4e8c7a380440557db936a3216a passed 7/7 (47356831114); merged e9dbe614b3e404bdfbda6884b165400b269706ad. Prior signed release 47359464832 passed.
 - Add bounded offline cache 1.1 little-endian entry inspection and strict comparison of all required-name aliases to graph-approved targets, nine independent regressions and Arabic guide. No cache extension decoding, ABI selection, actual loader resolution or deployment. No Android runtime, database, Supabase or workflow changes. CI pending.
+
+[Cloud pilot strict glibc cache ABI flags | 2026-12-04]
+- PR #76 exact head 5cbbd3ab0d54f1752c93e4068764b351c8a903ec passed 7/7 (47362198820); merged cf02785a7a902433a8ade6cb58299449c78cd5b5.
+- Match every required cache entry's exact native ELF64 ABI flag to the graph-approved target architecture, repeat after prior review, add six independent regressions and Arabic guide. No actual loader selection, full ABI compatibility or deployment acceptance claimed. No Android runtime, database, Supabase or workflow changes. CI pending.
