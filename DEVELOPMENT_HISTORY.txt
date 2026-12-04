@@ -2252,3 +2252,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot strict glibc cache ABI flags | 2026-12-04]
 - PR #76 exact head 5cbbd3ab0d54f1752c93e4068764b351c8a903ec passed 7/7 (47362198820); merged cf02785a7a902433a8ade6cb58299449c78cd5b5.
 - Match every required cache entry's exact native ELF64 ABI flag to the graph-approved target architecture, repeat after prior review, add six independent regressions and Arabic guide. No actual loader selection, full ABI compatibility or deployment acceptance claimed. No Android runtime, database, Supabase or workflow changes. CI pending.
+
+[Cloud pilot glibc cache extension structural review | 2026-12-04]
+- PR #77 exact head a8250e7164e42b8f0c770a4900b4bbd3cdc6909f passed 7/7 (47373164527); merged b95fb611191e0e0fae3e8e8d144865faedd0cfcb. Prior main run 47372906689 passed.
+- Validate known extension directory, section bounds, generator metadata and hwcaps references; eight new regression fixtures and updated required-hwcaps fixture. No actual loader selection, CPU capability evaluation or deployment acceptance. No Android runtime, database, Supabase or workflow changes. CI pending.
