@@ -28,6 +28,7 @@ import pilot_host_native_review as nativereview
 import pilot_host_native_mappings as mappedreview
 import pilot_host_installed_files as installedreview
 import pilot_host_external_preflight as startupreview
+import pilot_host_interpreter_entrypoints as entryreview
 
 
 class HostBundleTests(unittest.TestCase):
@@ -1228,6 +1229,94 @@ class ExternalStartupPreflightTests(unittest.TestCase):
         (self.prefix / 'lib64').symlink_to(outside, target_is_directory=True)
         with self.assertRaisesRegex(ValueError, 'invalid candidate'):
             self.check()
+
+
+
+class InterpreterEntrypointTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.prefix = Path(self.tmp.name).resolve() / 'venv'
+        self.bin = self.prefix / 'bin'
+        self.bin.mkdir(parents=True)
+        self.binary = self.prefix.parent / 'reviewed-python'
+        self.data = b'fixture-interpreter-not-executable-code'
+        self.binary.write_bytes(self.data)
+        self.binary.chmod(0o755)
+        for name in entryreview.entrypoint_names():
+            (self.bin / name).symlink_to(self.binary)
+        self.approved = dict(format=entryreview.FORMAT, venv=str(self.prefix),
+                             config_sha256='b'*64, installed_sha256='c'*64,
+                             entrypoints={name: dict(link=str(self.binary), resolved=str(self.binary))
+                                          for name in entryreview.entrypoint_names()},
+                             files={str(self.binary): dict(size=len(self.data),
+                                                           sha256=bundle.digest(self.data))})
+
+    def args(self):
+        data = review.canonical(self.approved)
+        return dict(venv=str(self.prefix), config_sha256='b'*64, approval=b'fixture',
+                    expected_sha256='c'*64, mappings_sha256='d'*64,
+                    interpreter_approval=data, interpreter_sha256=bundle.digest(data))
+
+    def check(self, args=None, side_effect=None):
+        with patch.object(startupreview, 'external_context'), \
+                patch.object(startupreview, 'verify', return_value=1, side_effect=side_effect), \
+                patch('socket.socket', side_effect=AssertionError('no network')), \
+                patch('subprocess.Popen', side_effect=AssertionError('no candidate execution')):
+            return entryreview.verify(**(self.args() if args is None else args))
+
+    def test_exact_symlinks_and_file(self):
+        self.assertEqual(self.check(), 1)
+
+    def test_regular_copy_supported(self):
+        path = self.bin / 'python'
+        path.unlink()
+        path.write_bytes(self.data)
+        path.chmod(0o755)
+        self.approved['entrypoints']['python'] = dict(link=None, resolved=str(path))
+        self.approved['files'][str(path)] = dict(size=len(self.data), sha256=bundle.digest(self.data))
+        self.assertEqual(self.check(), 1)
+
+    def test_modified_binary_before_preflight(self):
+        self.binary.write_bytes(b'X' * len(self.data))
+        with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+            self.check(side_effect=AssertionError('premature preflight'))
+
+    def test_retargeted_link_even_to_same_file(self):
+        path = self.bin / 'python'
+        path.unlink()
+        path.symlink_to('../../reviewed-python')
+        with self.assertRaisesRegex(ValueError, 'entrypoint mismatch'):
+            self.check()
+
+    def test_nonexecutable_or_missing_entrypoint(self):
+        self.binary.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'regular executable'):
+            self.check()
+        self.binary.chmod(0o755)
+        (self.bin / 'python3').unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.check()
+
+    def test_invalid_approval_binding_and_coverage(self):
+        args = self.args()
+        args['interpreter_sha256'] = '0'*64
+        with self.assertRaisesRegex(ValueError, 'approval digest'):
+            self.check(args)
+        self.approved['installed_sha256'] = 'e'*64
+        with self.assertRaisesRegex(ValueError, 'prior binding'):
+            self.check()
+        self.approved['installed_sha256'] = 'c'*64
+        self.approved['files']['/unrelated'] = dict(size=4, sha256='0'*64)
+        with self.assertRaisesRegex(ValueError, 'file coverage'):
+            self.check()
+
+    def test_change_during_preflight(self):
+        def change(**kwargs):
+            self.binary.write_bytes(b'changed')
+            return 1
+        with self.assertRaisesRegex(ValueError, 'changed during preflight'):
+            self.check(side_effect=change)
 
 
 if __name__=='__main__':
