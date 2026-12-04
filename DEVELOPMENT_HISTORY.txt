@@ -2256,3 +2256,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot glibc cache extension structural review | 2026-12-04]
 - PR #77 exact head a8250e7164e42b8f0c770a4900b4bbd3cdc6909f passed 7/7 (47373164527); merged b95fb611191e0e0fae3e8e8d144865faedd0cfcb. Prior main run 47372906689 passed.
 - Validate known extension directory, section bounds, generator metadata and hwcaps references; eight new regression fixtures and updated required-hwcaps fixture. No actual loader selection, CPU capability evaluation or deployment acceptance. No Android runtime, database, Supabase or workflow changes. CI pending.
+
+[Cloud pilot glibc cache lookup order review | 2026-12-04]
+- PR #78 exact head 4bfcfe371df975c4c4ad0af494c9e2e7ccc8c2be passed 7/7 (47378265265); merged bb8c16bf9da3c3ee0bf13162d453844c81b36623. Prior main run 47378018421 passed.
+- Validate descending natural name order, reject ambiguous numeric spellings and out-of-range numeric runs, retain exact duplicate inspection. Seven additional regression fixtures and Arabic guide. No actual loader selection or deployment acceptance. No Android runtime, database, Supabase, signing or workflow changes. CI pending.
