@@ -2228,3 +2228,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot external ELF loader integrity | 2026-12-04]
 - PR #70 exact corrected head a3e739105daf1af23d9fd4b890742d528e012cd6 passed 7/7 (47247712747); merged c3ba35f43132549167d1e57d096209e0c743e938.
 - Add bounded static ELF64 PT_INTERP review, independently approved loader resolution, executable file SHA-256 and architecture match, bound to prior stdlib/interpreter approvals. Eight regression tests in a new unprotected file, Arabic guide. Strict little-endian x86-64/AArch64 Linux profile; no candidate execution, transitive loader library trust, actual host acceptance or deployment claimed. No historical protected tests, Android runtime, database, Supabase or workflow changes. CI pending.
+
+[Cloud pilot offline ELF direct dependencies | 2026-12-04]
+- PR #71 head 30833b35a29c9d5a58e3c172205791970628ec98 passed 7/7 (47252820041); merged 38818dca23bbb9305615d84931063d3eb5539995. Signed release 47254696573 passed for prior main c3ba35f43132549167d1e57d096209e0c743e938.
+- Add bounded offline ELF64 PT_DYNAMIC/DT_NEEDED inventory review, exact independent ordered names bound to loader approval, strict rejection of unsupported search directives, Arabic guide and seven independent regression tests. No library resolution, transitive closure, candidate execution, actual host acceptance, Android runtime, database, Supabase, workflow or deployment changes. CI pending.
