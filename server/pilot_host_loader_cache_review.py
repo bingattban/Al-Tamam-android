@@ -22,6 +22,8 @@ HEADER = struct.Struct('<20sIIB3sI3I')
 ENTRY = struct.Struct('<iIIIQ')
 MAGIC = b'glibc-ld.so.cache1.1'
 MAX_ENTRIES = 65536
+# Strict native ELF64 glibc cache IDs, from sysdeps/generic/ldconfig.h.
+CACHE_ABI_FLAGS = {62: 0x0303, 183: 0x0A03}
 
 
 def parse_cache(data):
@@ -94,6 +96,15 @@ def inspect_targets(rows, targets, venv):
     return result
 
 
+def inspect_abi(rows, targets, aliases):
+    """Compare all required entries to the exact native ELF64 cache ID."""
+    for name, expected in sorted(targets.items()):
+        for path, flags, _, _ in rows[name]:
+            machine = graph.machine(expected, aliases[(name, path)][1], executable=False)
+            if CACHE_ABI_FLAGS.get(machine) != flags:
+                raise ValueError('required cache ABI flag mismatch')
+
+
 def read_cache(path, expected, observed):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     try:
@@ -137,11 +148,13 @@ def verify(*, config_review_approval, config_review_sha256, **prior):
                                   observed[1]['ld.so.cache']))
     targets = required_targets(doc['edges'])
     aliases = inspect_targets(rows, targets, venv)
+    inspect_abi(rows, targets, aliases)
     count = config.verify(config_review_approval=config_review_approval,
                           config_review_sha256=config_review_sha256, **prior)
     if (config.config_snapshot(etc, cfg['files']) != observed or
             inspect_targets(rows, targets, venv) != aliases):
         raise ValueError('cache inventory changed during prior review')
+    inspect_abi(rows, targets, aliases)
     return count
 
 
