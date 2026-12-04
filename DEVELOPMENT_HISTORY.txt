@@ -2272,3 +2272,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot live Auth and RLS read fixtures | 2026-12-04]
 - PR #81 exact head 701f968409d564bd208d55f9729b110c632f24bd passed 7/7 (47405606384); merged f6b79cff0be8bff9c351178cfd414095e9679fac. Prior main run 47405329647 passed.
 - Add explicit read-only synthetic-account Auth/RLS probe using independently reviewed fixture, hosted JWKS, identity and expected own/foreign membership and employee visibility. Nine offline regressions and Arabic guide. No real target accessed, no login/refresh/logout, write, Android runtime, schema, deployment or workflow changes. CI pending.
+
+[Cloud pilot synthetic Auth session lifecycle | 2026-12-05]
+- PR #82 exact head eee8b9850ce9b75f3112c9c61edb4e5a4e7b23de passed 7/7 (47410248963); merged f046d09466952c62295d70b2d3507213586f0188. Prior main run 47409883535 passed.
+- Add explicit synthetic staging account password login, verified session refresh and read checks, local logout and one revoked refresh denial. Ten offline regression tests and Arabic guide. No live target accessed; actual Android integration, write acceptance, leave hook and deployment remain open. No Android runtime, SQL, signing or workflow changes. CI pending.
