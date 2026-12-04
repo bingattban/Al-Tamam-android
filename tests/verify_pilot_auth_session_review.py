@@ -1,0 +1,117 @@
+"""Offline regressions for the explicit staging Auth session lifecycle."""
+import importlib.util
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
+
+
+@unittest.skipUnless(importlib.util.find_spec('jwt') and importlib.util.find_spec('cryptography'),
+                     'JWT dependencies required by PostgreSQL acceptance')
+class AuthSessionReviewTests(unittest.TestCase):
+    def setUp(self):
+        import cloud_pilot_auth_session_review as review
+        self.r = review
+        self.ref = 'x'*20
+        ids = ['00000000-0000-4000-8000-%012d' % i for i in range(1, 7)]
+        user, org, foreign, allowed, denied, foreign_emp = ids
+        self.fixture = dict(project_ref=self.ref, publishable_key='sb_publishable_'+'a'*32,
+                            user_id=user, organization_id=org, role='supervisor',
+                            membership_visible=True, allowed_employee_id=allowed,
+                            denied_employee_id=denied, foreign_organization_id=foreign,
+                            foreign_employee_id=foreign_emp)
+        self.email = 'fixture@bingattban.com'
+        self.account = dict(id=user, email=self.email, is_anonymous=False,
+                            aud='authenticated', role='authenticated')
+        self.claims = dict(sub=user, session_id=ids[5])
+        self.verifier = Mock(return_value=self.claims)
+        self.vfactory = Mock(return_value=self.verifier)
+        self.source = Mock()
+        self.fetch = Mock(return_value=self.account)
+        self.read = Mock()
+        self.send = Mock()
+
+    def token(self, suffix):
+        return (200, dict(access_token='abc.def.'+suffix, refresh_token='refresh-'+suffix,
+                          expires_in=3600, token_type='bearer', user=dict(self.account)))
+
+    def replies(self):
+        return [self.token('one'), self.token('two'), (204, None),
+                (400, {'code': 'refresh_token_not_found'})]
+
+    def verify(self, replies=None):
+        self.send.side_effect = self.replies() if replies is None else replies
+        self.r.verify(self.fixture, self.ref, self.email, 'test-password',
+                      send=self.send, fetch=self.fetch, read_review=self.read,
+                      verifier_factory=self.vfactory, source_factory=self.source)
+
+    def test_lifecycle_and_local_logout(self):
+        self.verify()
+        calls = self.send.call_args_list
+        self.assertEqual([c.args[1] for c in calls],
+                         [self.r.PASSWORD, self.r.REFRESH, self.r.LOGOUT, self.r.REFRESH])
+        self.assertEqual(calls[2].kwargs['token'], 'abc.def.two')
+        self.assertEqual(calls[3].kwargs['fields'], {'refresh_token': 'refresh-two'})
+        self.assertEqual(self.read.call_count, 2)
+
+    def test_all_three_roles(self):
+        for role in ('admin', 'super_admin'):
+            self.fixture.update(role=role, denied_employee_id=None)
+            self.verify()
+
+    def test_wrong_project_rejected_before_network(self):
+        self.fixture['project_ref'] = 'y'*20
+        with self.assertRaises(Exception):
+            self.verify()
+        self.send.assert_not_called()
+        self.vfactory.assert_not_called()
+
+    def test_identity_mismatch_rejected(self):
+        replies = self.replies()
+        replies[0][1]['user']['email'] = 'other@bingattban.com'
+        with self.assertRaises(Exception):
+            self.verify(replies)
+        self.read.assert_not_called()
+        self.assertEqual(self.send.call_count, 1)
+
+    def test_wrong_refresh_session_rejected_and_cleanup_once(self):
+        self.verifier.side_effect = [self.claims, dict(self.claims, session_id=self.fixture['organization_id'])]
+        with self.assertRaises(Exception):
+            self.verify()
+        self.assertEqual([c.args[1] for c in self.send.call_args_list],
+                         [self.r.PASSWORD, self.r.REFRESH, self.r.LOGOUT])
+
+    def test_unrotated_refresh_rejected(self):
+        replies = self.replies()
+        replies[1][1]['refresh_token'] = 'refresh-one'
+        with self.assertRaises(Exception):
+            self.verify(replies)
+        self.assertEqual(self.send.call_count, 3)
+
+    def test_failed_read_cleans_up_verified_session(self):
+        self.read.side_effect = ValueError('fixture failure')
+        with self.assertRaises(Exception):
+            self.verify([self.token('one'), (204, None)])
+        self.assertEqual(self.send.call_args_list[-1].args[1], self.r.LOGOUT)
+
+    def test_failed_logout_is_not_retried(self):
+        with self.assertRaises(Exception):
+            self.verify([self.token('one'), self.token('two'), OSError('uncertain')])
+        self.assertEqual(self.send.call_count, 3)
+
+    def test_revoked_refresh_must_be_explicitly_denied(self):
+        for reply in (self.token('three'), (400, {'code': 'unexpected'})):
+            with self.subTest(reply=reply), self.assertRaises(Exception):
+                self.verify([*self.replies()[:3], reply])
+
+    def test_ineligible_fixture_rejected_before_network(self):
+        self.fixture.update(membership_visible=False, allowed_employee_id=None)
+        with self.assertRaises(Exception):
+            self.verify()
+        self.send.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
