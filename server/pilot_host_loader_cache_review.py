@@ -22,6 +22,52 @@ HEADER = struct.Struct('<20sIIB3sI3I')
 ENTRY = struct.Struct('<iIIIQ')
 MAGIC = b'glibc-ld.so.cache1.1'
 MAX_ENTRIES = 65536
+EXT_HEADER = struct.Struct('<II')
+EXT_SECTION = struct.Struct('<IIII')
+EXT_MAGIC = (-358342284) & 0xffffffff
+MAX_HWCAPS = 1024
+
+
+def inspect_extensions(data, extension, string_end, read_string):
+    """Validate known extension structure; do not evaluate CPU preferences."""
+    if not extension:
+        return 0
+    if any(data[string_end:extension]) or extension - string_end > 3:
+        raise ValueError('invalid cache extension padding')
+    magic, count = EXT_HEADER.unpack_from(data, extension)
+    table_end = extension + EXT_HEADER.size + count * EXT_SECTION.size
+    if magic != EXT_MAGIC or not 1 <= count <= 2 or table_end > len(data):
+        raise ValueError('invalid cache extension directory')
+    sections = {}
+    for tag, flags, offset, size in EXT_SECTION.iter_unpack(
+            data[extension + EXT_HEADER.size:table_end]):
+        if (tag not in (0, 1) or tag in sections or flags or not size or
+                offset < table_end or offset + size > len(data)):
+            raise ValueError('invalid cache extension section')
+        sections[tag] = (offset, size)
+    cursor = table_end
+    for offset, size in sorted(sections.values()):
+        if offset != cursor:
+            raise ValueError('cache extension gap or overlap')
+        cursor += size
+    if cursor != len(data):
+        raise ValueError('unexpected cache extension trailing data')
+    if 0 in sections:
+        offset, size = sections[0]
+        if size > 4096 or any(b < 32 or b > 126 for b in data[offset:offset + size]):
+            raise ValueError('invalid cache generator metadata')
+    if 1 not in sections:
+        return 0
+    offset, size = sections[1]
+    if offset % 4 or size % 4 or size // 4 > MAX_HWCAPS:
+        raise ValueError('invalid cache hwcaps section')
+    names = [read_string(index) for (index,) in
+             struct.iter_unpack('<I', data[offset:offset + size])]
+    if (any(not name or name in ('.', '..') or
+            any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.'
+                for c in name) for name in names) or names != sorted(set(names))):
+        raise ValueError('invalid cache hwcaps names')
+    return len(names)
 # Strict native ELF64 glibc cache IDs, from sysdeps/generic/ldconfig.h.
 CACHE_ABI_FLAGS = {62: 0x0303, 183: 0x0A03}
 
@@ -51,8 +97,14 @@ def parse_cache(data):
             raise ValueError('unterminated cache string')
         return data[offset:stop].decode('ascii')
 
+    hwcaps_count = inspect_extensions(data, extension, end, string)
     rows = {}
     for flag, key, value, osversion, hwcap in ENTRY.iter_unpack(data[HEADER.size:start]):
+        # A recognized extension reference has bit 62 and optional ISA bits
+        # 32..41 set; its lower 32 bits index the hwcaps section.
+        if hwcap & (1 << 62):
+            if hwcap & ~((1 << 62) | ((1 << 42) - 1)) or (hwcap & 0xffffffff) >= hwcaps_count:
+                raise ValueError('invalid cache hwcaps reference')
         name, path = string(key), string(value)
         if not direct.library_name(name) or not mappings.canonical_path(path):
             raise ValueError('invalid cache name or path')
