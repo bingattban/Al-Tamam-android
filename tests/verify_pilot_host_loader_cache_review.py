@@ -192,6 +192,39 @@ class LoaderCacheTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'architecture'):
             self.check_abi(40, [0x0303])
 
+    def ordered_cache(self, names):
+        return review.parse_cache(cache([(name, str(self.alias), 0) for name in names]))
+
+    def test_descending_numeric_name_order(self):
+        names = ['libz.so.10', 'libz.so.9', 'libz.so.2', 'libz.so', 'liba.so']
+        self.assertEqual(list(self.ordered_cache(names)), names)
+
+    def test_lexical_order_is_not_numeric_order(self):
+        with self.assertRaisesRegex(ValueError, 'lookup order'):
+            self.ordered_cache(['libz.so.9', 'libz.so.10'])
+
+    def test_noncontiguous_duplicate_name(self):
+        with self.assertRaisesRegex(ValueError, 'lookup order'):
+            self.ordered_cache(['libz.so', 'liba.so', 'libz.so'])
+
+    def test_numeric_equivalent_different_spellings(self):
+        with self.assertRaisesRegex(ValueError, 'ambiguous numeric'):
+            self.ordered_cache(['libz.so.1', 'libz.so.01'])
+
+    def test_numeric_component_bound(self):
+        self.ordered_cache(['libz.so.2147483647'])
+        for name in ('libz.so.2147483648', 'libz.so.99999999999999999999'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'numeric component'):
+                self.ordered_cache([name])
+
+    def test_digit_sorts_above_non_digit(self):
+        self.ordered_cache(['libz9.so', 'libzz.so'])
+        with self.assertRaisesRegex(ValueError, 'lookup order'):
+            self.ordered_cache(['libzz.so', 'libz9.so'])
+
+    def test_exact_duplicate_names_allowed(self):
+        self.assertEqual(len(self.ordered_cache(['libz.so', 'libz.so'])['libz.so']), 2)
+
     def test_cache_digest(self):
         path = self.target.with_name('ld.so.cache')
         raw = cache(self.rows)
