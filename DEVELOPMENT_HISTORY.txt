@@ -2232,3 +2232,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot offline ELF direct dependencies | 2026-12-04]
 - PR #71 head 30833b35a29c9d5a58e3c172205791970628ec98 passed 7/7 (47252820041); merged 38818dca23bbb9305615d84931063d3eb5539995. Signed release 47254696573 passed for prior main c3ba35f43132549167d1e57d096209e0c743e938.
 - Add bounded offline ELF64 PT_DYNAMIC/DT_NEEDED inventory review, exact independent ordered names bound to loader approval, strict rejection of unsupported search directives, Arabic guide and seven independent regression tests. No library resolution, transitive closure, candidate execution, actual host acceptance, Android runtime, database, Supabase, workflow or deployment changes. CI pending.
+
+[Cloud pilot approved ELF library graph | 2026-12-04]
+- PR #72 exact head bd4dd29a38a027bd16a42a1f898db8b532530f3e passed 7/7 (47258647892); merged c507e32e7883bcf0096ba97be383ff751e3a6b56. Prior main signed release 47260497676 passed.
+- Add independently pinned offline ELF dependency graph, exact ordered DT_NEEDED edges, reachable bounded library inventory, file hashes, per-edge architecture and stable identity review around previous preflight. Eight independent regressions and Arabic guide. Does not implement actual loader name resolution or SONAME verification, dynamic loading, host acceptance or deployment. No protected test, workflow, Android runtime, database or Supabase changes. CI pending.
