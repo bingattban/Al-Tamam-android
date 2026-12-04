@@ -2268,3 +2268,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot external HTTPS negative probe | 2026-12-04]
 - PR #80 exact head 703ab6726087372d0822c28616c4a9de125dbd35 passed 7/7 (47387484287); merged 6bb1055a69485430b14109ea8319096a0dc265b3. Prior main run 47387164370 passed.
 - Add explicit external unauthenticated HTTPS negative probe with strict TLS and 401 contract, seven offline regression tests and Arabic instructions. No real endpoint accessed, no Auth/DB/Android acceptance or deployment, no changes to runtime, schema or workflows. CI pending.
+
+[Cloud pilot live Auth and RLS read fixtures | 2026-12-04]
+- PR #81 exact head 701f968409d564bd208d55f9729b110c632f24bd passed 7/7 (47405606384); merged f6b79cff0be8bff9c351178cfd414095e9679fac. Prior main run 47405329647 passed.
+- Add explicit read-only synthetic-account Auth/RLS probe using independently reviewed fixture, hosted JWKS, identity and expected own/foreign membership and employee visibility. Nine offline regressions and Arabic guide. No real target accessed, no login/refresh/logout, write, Android runtime, schema, deployment or workflow changes. CI pending.
