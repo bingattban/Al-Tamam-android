@@ -2260,3 +2260,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot glibc cache lookup order review | 2026-12-04]
 - PR #78 exact head 4bfcfe371df975c4c4ad0af494c9e2e7ccc8c2be passed 7/7 (47378265265); merged bb8c16bf9da3c3ee0bf13162d453844c81b36623. Prior main run 47378018421 passed.
 - Validate descending natural name order, reject ambiguous numeric spellings and out-of-range numeric runs, retain exact duplicate inspection. Seven additional regression fixtures and Arabic guide. No actual loader selection or deployment acceptance. No Android runtime, database, Supabase, signing or workflow changes. CI pending.
+
+[Cloud pilot live database preflight | 2026-12-04]
+- PR #79 exact head d833029825c5c81ae1d5334f1cfe8348fdc05d4d passed 7/7 (47383349178); merged 9676678078beffaea970d7f3faec61dcd8541d25. Prior main run 47383100403 passed.
+- Prioritize actual staging connectivity and privilege acceptance instead of additional offline loader parsing. Add an explicit non-listening read-only preflight composition and six offline regression tests, and Arabic staged integration checklist. No live target accessed, no Android runtime, SQL, Supabase or workflow changes. CI pending.
