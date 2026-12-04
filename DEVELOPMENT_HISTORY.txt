@@ -2236,3 +2236,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot approved ELF library graph | 2026-12-04]
 - PR #72 exact head bd4dd29a38a027bd16a42a1f898db8b532530f3e passed 7/7 (47258647892); merged c507e32e7883bcf0096ba97be383ff751e3a6b56. Prior main signed release 47260497676 passed.
 - Add independently pinned offline ELF dependency graph, exact ordered DT_NEEDED edges, reachable bounded library inventory, file hashes, per-edge architecture and stable identity review around previous preflight. Eight independent regressions and Arabic guide. Does not implement actual loader name resolution or SONAME verification, dynamic loading, host acceptance or deployment. No protected test, workflow, Android runtime, database or Supabase changes. CI pending.
+
+[Cloud pilot ELF SONAME identity | 2026-12-04]
+- PR #73 exact head 7fadff4c3ff0c3a2ae389696b72bdbd65a688992 passed 7/7 (47327248654); merged 64709ae497b56357deb088359ce80ad0d62de768. Prior main signed release 47329941778 passed.
+- Add strict offline ELF DT_SONAME identity and explicit DT_NEEDED target matching around approved graph review, eight independent regression tests and Arabic guide. Reject missing/ambiguous library SONAME and interpreter SONAME in this profile. No actual loader resolution, candidate execution, Android runtime, database, Supabase, workflow or deployment changes. CI pending.
