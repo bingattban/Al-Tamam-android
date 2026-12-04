@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import os
 from pathlib import Path
+import re
 import stat
 import struct
 
@@ -26,6 +27,9 @@ EXT_HEADER = struct.Struct('<II')
 EXT_SECTION = struct.Struct('<IIII')
 EXT_MAGIC = (-358342284) & 0xffffffff
 MAX_HWCAPS = 1024
+# Strict native ELF64 glibc cache IDs, from sysdeps/generic/ldconfig.h.
+CACHE_ABI_FLAGS = {62: 0x0303, 183: 0x0A03}
+NAME_PARTS = re.compile(r'[0-9]+|[^0-9]')
 
 
 def inspect_extensions(data, extension, string_end, read_string):
@@ -68,8 +72,24 @@ def inspect_extensions(data, extension, string_end, read_string):
                 for c in name) for name in names) or names != sorted(set(names))):
         raise ValueError('invalid cache hwcaps names')
     return len(names)
-# Strict native ELF64 glibc cache IDs, from sysdeps/generic/ldconfig.h.
-CACHE_ABI_FLAGS = {62: 0x0303, 183: 0x0A03}
+
+
+def library_order_key(name):
+    """Bounded ASCII natural order used by glibc cache name lookup.
+
+    Digits sort above non-digits and consecutive digits compare numerically.
+    Refuse integer runs that cannot be represented by a signed C int.
+    """
+    result = []
+    for part in NAME_PARTS.findall(name):
+        if '0' <= part[0] <= '9':
+            significant = part.lstrip('0') or '0'
+            if len(significant) > 10 or int(significant) > 2147483647:
+                raise ValueError('cache name numeric component exceeds limit')
+            result.append((1, int(significant)))
+        else:
+            result.append((0, ord(part)))
+    return tuple(result)
 
 
 def parse_cache(data):
@@ -99,6 +119,8 @@ def parse_cache(data):
 
     hwcaps_count = inspect_extensions(data, extension, end, string)
     rows = {}
+    previous_key = None
+    previous_name = None
     for flag, key, value, osversion, hwcap in ENTRY.iter_unpack(data[HEADER.size:start]):
         # A recognized extension reference has bit 62 and optional ISA bits
         # 32..41 set; its lower 32 bits index the hwcaps section.
@@ -108,6 +130,13 @@ def parse_cache(data):
         name, path = string(key), string(value)
         if not direct.library_name(name) or not mappings.canonical_path(path):
             raise ValueError('invalid cache name or path')
+        order_key = library_order_key(name)
+        if previous_key is not None:
+            if order_key > previous_key:
+                raise ValueError('cache names out of descending lookup order')
+            if order_key == previous_key and name != previous_name:
+                raise ValueError('ambiguous numeric cache names')
+        previous_key, previous_name = order_key, name
         rows.setdefault(name, []).append((path, flag, osversion, hwcap))
     return rows
 
