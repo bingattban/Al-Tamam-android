@@ -1,5 +1,6 @@
 """Independent offline cache comparison regression fixtures."""
 import hashlib
+import struct
 from pathlib import Path
 import sys
 import tempfile
@@ -57,8 +58,82 @@ class LoaderCacheTests(unittest.TestCase):
             self.check([('different.so', str(self.alias), 0)])
 
     def test_required_hwcaps_variant(self):
+        raw = self.extended_cache(hwcap=1 << 62, hwcaps=True)
         with self.assertRaisesRegex(ValueError, 'variant'):
-            self.check([('lib.so', str(self.alias), 1 << 62)])
+            review.inspect_targets(review.parse_cache(raw), self.targets, self.venv)
+
+    def extended_cache(self, *, hwcap=0, hwcaps=False):
+        raw = bytearray(cache([('lib.so', str(self.alias), hwcap)]))
+        name_offset = len(raw)
+        if hwcaps:
+            raw.extend(b'x86-64-v3\0')
+            fields = list(review.HEADER.unpack_from(raw))
+            fields[2] += len(b'x86-64-v3\0')
+            review.HEADER.pack_into(raw, 0, *fields)
+        raw.extend(bytes((-len(raw)) % 4))
+        ext = len(raw)
+        fields = list(review.HEADER.unpack_from(raw))
+        fields[5] = ext
+        review.HEADER.pack_into(raw, 0, *fields)
+        count = 2 if hwcaps else 1
+        payload = ext + review.EXT_HEADER.size + count * review.EXT_SECTION.size
+        generator = b'ldconfig test'
+        raw.extend(review.EXT_HEADER.pack(review.EXT_MAGIC, count))
+        raw.extend(review.EXT_SECTION.pack(0, 0, payload + (4 if hwcaps else 0), len(generator)))
+        if hwcaps:
+            raw.extend(review.EXT_SECTION.pack(1, 0, payload, 4))
+            raw.extend(struct.pack('<I', name_offset))
+        raw.extend(generator)
+        return bytes(raw)
+
+    def test_generator_extension(self):
+        self.assertIn('lib.so', review.parse_cache(self.extended_cache()))
+
+    def test_valid_hwcaps_extension(self):
+        self.assertIn('lib.so', review.parse_cache(self.extended_cache(hwcaps=True)))
+
+    def test_invalid_extension_magic_and_count(self):
+        for field, value in ((0, 0), (1, 3)):
+            raw = bytearray(self.extended_cache())
+            offset = review.HEADER.unpack_from(raw)[5]
+            raw[offset + 4*field:offset + 4*field + 4] = value.to_bytes(4, 'little')
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'directory'):
+                review.parse_cache(bytes(raw))
+
+    def test_invalid_extension_section(self):
+        for field, value in ((0, 9), (1, 1), (2, 0), (3, 0xffffffff)):
+            raw = bytearray(self.extended_cache())
+            offset = review.HEADER.unpack_from(raw)[5] + review.EXT_HEADER.size + 4*field
+            raw[offset:offset + 4] = value.to_bytes(4, 'little')
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'section'):
+                review.parse_cache(bytes(raw))
+
+    def test_duplicate_and_overlapping_extensions(self):
+        for field in (0, 2):
+            raw = bytearray(self.extended_cache(hwcaps=True))
+            first = review.HEADER.unpack_from(raw)[5] + review.EXT_HEADER.size
+            second = first + review.EXT_SECTION.size
+            raw[second + 4*field:second + 4*field + 4] = raw[first + 4*field:first + 4*field + 4]
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                review.parse_cache(bytes(raw))
+
+    def test_invalid_hwcaps_reference(self):
+        for raw in (cache([('lib.so', str(self.alias), 1 << 62)]),
+                    self.extended_cache(hwcap=(1 << 62) | 1, hwcaps=True)):
+            with self.assertRaisesRegex(ValueError, 'hwcaps reference'):
+                review.parse_cache(raw)
+
+    def test_invalid_hwcaps_string_index(self):
+        raw = bytearray(self.extended_cache(hwcaps=True))
+        second = review.HEADER.unpack_from(raw)[5] + review.EXT_HEADER.size + review.EXT_SECTION.size
+        _, _, offset, _ = review.EXT_SECTION.unpack_from(raw, second)
+        raw[offset:offset + 4] = bytes(4)
+        with self.assertRaisesRegex(ValueError, 'string offset'):
+            review.parse_cache(bytes(raw))
+
+    def test_extension_trailing_data(self):
+        with self.assertRaisesRegex(ValueError, 'trailing data'):
+            review.parse_cache(self.extended_cache() + b'x')
 
     def test_header_and_truncation(self):
         raw = cache(self.rows)
