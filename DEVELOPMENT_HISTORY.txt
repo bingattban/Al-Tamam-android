@@ -2264,3 +2264,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot live database preflight | 2026-12-04]
 - PR #79 exact head d833029825c5c81ae1d5334f1cfe8348fdc05d4d passed 7/7 (47383349178); merged 9676678078beffaea970d7f3faec61dcd8541d25. Prior main run 47383100403 passed.
 - Prioritize actual staging connectivity and privilege acceptance instead of additional offline loader parsing. Add an explicit non-listening read-only preflight composition and six offline regression tests, and Arabic staged integration checklist. No live target accessed, no Android runtime, SQL, Supabase or workflow changes. CI pending.
+
+[Cloud pilot external HTTPS negative probe | 2026-12-04]
+- PR #80 exact head 703ab6726087372d0822c28616c4a9de125dbd35 passed 7/7 (47387484287); merged 6bb1055a69485430b14109ea8319096a0dc265b3. Prior main run 47387164370 passed.
+- Add explicit external unauthenticated HTTPS negative probe with strict TLS and 401 contract, seven offline regression tests and Arabic instructions. No real endpoint accessed, no Auth/DB/Android acceptance or deployment, no changes to runtime, schema or workflows. CI pending.
