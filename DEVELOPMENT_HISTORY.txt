@@ -2240,3 +2240,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot ELF SONAME identity | 2026-12-04]
 - PR #73 exact head 7fadff4c3ff0c3a2ae389696b72bdbd65a688992 passed 7/7 (47327248654); merged 64709ae497b56357deb088359ce80ad0d62de768. Prior main signed release 47329941778 passed.
 - Add strict offline ELF DT_SONAME identity and explicit DT_NEEDED target matching around approved graph review, eight independent regression tests and Arabic guide. Reject missing/ambiguous library SONAME and interpreter SONAME in this profile. No actual loader resolution, candidate execution, Android runtime, database, Supabase, workflow or deployment changes. CI pending.
+
+[Cloud pilot glibc loader configuration inputs | 2026-12-04]
+- PR #74 exact head ff24062822a8b83da40d2b27cafce41bbc6c8232 passed 7/7 (47331323784); merged 7a34d090999e15adf3250f28e6e03f07b4f3d79a. Prior main signed release 47333739978 passed.
+- Add strict independently pinned offline glibc configuration input review: exact conf/cache/fragment inventory, no preload, restricted include syntax, approved search-directory aliases and stable snapshots around SONAME review. Nine independent regression tests and Arabic guide. No cache parsing, loader resolution, actual candidate environment validation or host/deployment acceptance claimed. No Android runtime, database, Supabase or workflow changes. CI pending.
