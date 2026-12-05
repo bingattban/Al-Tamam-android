@@ -288,6 +288,20 @@ do $$ begin
   if (select count(*) from public.at_attendance)<>2 then raise exception 'restored session read denied'; end if;
 end $$;
 reset role;
+-- Exercise the actual hook role with both Auth issuance methods before leave.
+set local role supabase_auth_admin;
+do $hook_before$ declare actor uuid; method text; claims jsonb; event jsonb; begin
+  foreach actor in array array['aa000000-0000-4000-8000-000000000001'::uuid,'aa000000-0000-4000-8000-000000000002'::uuid] loop
+    foreach method in array array['password','token_refresh'] loop
+      claims := jsonb_build_object('role','authenticated','sub',actor,'probe','synthetic');
+      event := jsonb_build_object('user_id',actor,'claims',claims,'authentication_method',method);
+      if at_access.block_supervisor_leave_token(event) is distinct from jsonb_build_object('claims',claims) then
+        raise exception 'eligible actor hook claims not preserved';
+      end if;
+    end loop;
+  end loop;
+end $hook_before$;
+reset role;
 -- Approve a frozen leave for today; an existing session and a new token must both be denied.
 insert into public.at_leave_permission_grants(organization_id,id,grant_type,scope_type,start_date,end_date)
  values('bb000000-0000-4000-8000-000000000001','ab000000-0000-4000-8000-000000000001','leave','individual',
@@ -302,10 +316,22 @@ do $$ begin
   if not has_function_privilege('supabase_auth_admin','at_access.block_supervisor_leave_token(jsonb)','EXECUTE') then raise exception 'hook not callable by auth'; end if;
 end $$;
 set local role supabase_auth_admin;
-do $$ begin
-  if (at_access.block_supervisor_leave_token('{"user_id":"aa000000-0000-4000-8000-000000000002","claims":{}}'::jsonb)->'error'->>'http_code') is distinct from '403' then raise exception 'leave token issued'; end if;
-  if (at_access.block_supervisor_leave_token('{"user_id":"aa000000-0000-4000-8000-000000000001","claims":{"role":"authenticated"}}'::jsonb)->'claims'->>'role') is distinct from 'authenticated' then raise exception 'administrator token denied'; end if;
-end $$;
+do $hook_after$ declare actor uuid; method text; claims jsonb; event jsonb; response jsonb; begin
+  foreach actor in array array['aa000000-0000-4000-8000-000000000001'::uuid,'aa000000-0000-4000-8000-000000000002'::uuid] loop
+    foreach method in array array['password','token_refresh'] loop
+      claims := jsonb_build_object('role','authenticated','sub',actor,'probe','synthetic');
+      event := jsonb_build_object('user_id',actor,'claims',claims,'authentication_method',method);
+      response := at_access.block_supervisor_leave_token(event);
+      if actor='aa000000-0000-4000-8000-000000000002'::uuid then
+        if (response->'error'->>'http_code') is distinct from '403' or response ? 'claims' then
+          raise exception 'supervisor on leave accepted by hook';
+        end if;
+      elsif response is distinct from jsonb_build_object('claims',claims) then
+        raise exception 'unrelated administrator denied or claims changed';
+      end if;
+    end loop;
+  end loop;
+end $hook_after$;
 reset role;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','aa000000-0000-4000-8000-000000000002',true);
