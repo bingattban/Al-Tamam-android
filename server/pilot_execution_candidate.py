@@ -72,17 +72,106 @@ end; $$;
 """
 
 
-def candidate_statements():
-    """Reviewable SQL only. Caller controls the transaction; never applied here."""
+# Exact original lock helper, as reviewed in schema_access_gate.sql. Managed
+# Supabase Auth tables belong to supabase_auth_admin; the trusted owner can
+# lock them but cannot delegate UPDATE or schema USAGE. No auth-table grants
+# or Auth policies are installed by the managed candidate.
+SESSION_LOCK = 'at_private.require_session_binding(uuid,uuid)'
+MANAGED_AUTH_PREFLIGHT = """
+do $guard$
+begin
+    if not exists (
+        select 1 from pg_catalog.pg_proc p
+        join pg_catalog.pg_language l on l.oid=p.prolang
+        join pg_catalog.pg_roles r on r.oid=p.proowner
+        where p.oid='at_private.require_session_binding(uuid,uuid)'::regprocedure
+          and r.rolname=current_user and (r.rolsuper or r.rolbypassrls)
+          and l.lanname='plpgsql' and p.prokind='f' and p.prorettype='void'::regtype
+          and p.provolatile='v' and not p.prosecdef
+          and p.proconfig=array['search_path=""']::text[]
+          and p.prosrc=$reviewed$
+begin
+    if p_actor is null or p_session is null then
+        raise exception 'session not authorized' using errcode='42501';
+    end if;
+    -- NOWAIT makes concurrent Auth changes fail closed instead of waiting on stale eligibility.
+    perform 1 from auth.sessions s
+      where s.id=p_session and s.user_id=p_actor
+        and (s.not_after is null or s.not_after>pg_catalog.clock_timestamp())
+      for share of s nowait;
+    if not found then raise exception 'session not authorized' using errcode='42501'; end if;
+    perform 1 from auth.users u
+      where u.id=p_actor and u.deleted_at is null
+        and (u.banned_until is null or u.banned_until<=pg_catalog.clock_timestamp())
+        and u.is_anonymous is false
+      for share of u nowait;
+    if not found then raise exception 'session not authorized' using errcode='42501'; end if;
+end;
+$reviewed$
+          and not exists (
+              select 1 from pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+              where a.grantee<>p.proowner
+          )
+    ) or not pg_catalog.has_schema_privilege(current_user,'auth','USAGE')
+      or not pg_catalog.has_table_privilege(current_user,'auth.users','SELECT')
+      or not pg_catalog.has_table_privilege(current_user,'auth.users','UPDATE')
+      or not pg_catalog.has_table_privilege(current_user,'auth.sessions','SELECT')
+      or not pg_catalog.has_table_privilege(current_user,'auth.sessions','UPDATE') then
+        raise exception 'managed Auth lock helper preflight rejected' using errcode='42501';
+    end if;
+end $guard$;
+"""
+MANAGED_AUTH_POSTFLIGHT = """
+do $guard$
+declare principal text; target text;
+begin
+    foreach principal in array array['altamam_fence_gateway','altamam_fence_executor'] loop
+        if pg_catalog.has_schema_privilege(principal,'auth','USAGE,CREATE') then
+            raise exception 'pilot principal has Auth schema privilege' using errcode='42501';
+        end if;
+        foreach target in array array['auth.users','auth.sessions'] loop
+            if pg_catalog.has_table_privilege(principal,target,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+               or pg_catalog.has_any_column_privilege(principal,target,'SELECT,INSERT,UPDATE,REFERENCES') then
+                raise exception 'pilot principal has Auth table privilege' using errcode='42501';
+            end if;
+        end loop;
+    end loop;
+    if not pg_catalog.has_function_privilege('altamam_fence_executor',
+            'at_private.require_session_binding(uuid,uuid)','EXECUTE')
+       or pg_catalog.has_function_privilege('altamam_fence_gateway',
+            'at_private.require_session_binding(uuid,uuid)','EXECUTE')
+       or pg_catalog.pg_has_role('altamam_fence_gateway','altamam_fence_executor','MEMBER')
+       or exists (
+           select 1 from pg_catalog.pg_proc p,
+               lateral pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+           where p.oid='at_private.require_session_binding(uuid,uuid)'::regprocedure
+             and (a.grantee not in (p.proowner, 'altamam_fence_executor'::regrole::oid)
+                  or (a.grantee='altamam_fence_executor'::regrole::oid and a.is_grantable))
+       ) then
+        raise exception 'pilot session lock privilege boundary rejected' using errcode='42501';
+    end if;
+end $guard$;
+"""
+
+
+def candidate_statements(*, managed_auth=False):
+    """Reviewable SQL only. Caller controls the transaction; never applied here.
+
+    Managed Auth is opt-in for a reviewed hosted deployment candidate; preserve
+    the original disposable fixture mode for compatibility. No live installer.
+    """
     statements = [
         f'create role {LOGIN} login noinherit nosuperuser nocreatedb nocreaterole noreplication nobypassrls',
         f'create role {EXECUTOR} nologin noinherit nosuperuser nocreatedb nocreaterole noreplication nobypassrls',
         f'create schema {SCHEMA}',
         f'revoke all on schema {SCHEMA} from public,anon,authenticated,service_role,supabase_auth_admin',
         f'grant usage on schema {SCHEMA} to {LOGIN},{EXECUTOR}',
-        f'grant usage on schema public,auth,at_private to {EXECUTOR}',
+        f'grant usage on schema public,at_private to {EXECUTOR}' if managed_auth
+        else f'grant usage on schema public,auth,at_private to {EXECUTOR}',
     ]
-    for table in LOCK_TABLES + AUTH_TABLES:
+    if managed_auth:
+        statements.insert(0, MANAGED_AUTH_PREFLIGHT)
+    for table in LOCK_TABLES + (() if managed_auth else AUTH_TABLES):
         # UPDATE is required by SHARE/SHARE ROW EXCLUSIVE and row-lock checks.
         # On RLS-enabled tables, restrictive WITH CHECK(false) denies updates.
         # Auth fixture tables may not enable RLS: this is a trusted NOLOGIN role,
@@ -98,6 +187,11 @@ def candidate_statements():
         f'create policy pilot_executor_select on {FENCE_TABLE} for select to {EXECUTOR} using (true)',
         f'create policy pilot_executor_insert on {FENCE_TABLE} for insert to {EXECUTOR} with check (true)',
     ]
+    if managed_auth:
+        # Preserve the exact session/account checks and row locks; only this
+        # private helper runs as its reviewed owner. Do not elevate the whole
+        # gateway or allow any client/API role to invoke it.
+        statements.append(f'alter function {SESSION_LOCK} security definer')
     for function in DEPENDENCIES:
         statements.append(f'grant execute on function {function} to {EXECUTOR}')
     statements += [NORMAL_DEFINITION,OVERRIDE_DEFINITION]
@@ -107,13 +201,17 @@ def candidate_statements():
             f'revoke all on function {function} from public,anon,authenticated,service_role,supabase_auth_admin',
             f'grant execute on function {function} to {LOGIN}',
         ]
+    if managed_auth:
+        statements.append(MANAGED_AUTH_POSTFLIGHT)
     return tuple(statements)
 
 
-def cleanup_statements():
+def cleanup_statements(*, managed_auth=False):
     """Disposable-cluster cleanup only; do not run against a deployed database."""
     statements=[f'drop schema {SCHEMA} cascade']
-    for table in LOCK_TABLES + AUTH_TABLES:
+    if managed_auth:
+        statements.append(f'alter function {SESSION_LOCK} security invoker')
+    for table in LOCK_TABLES + (() if managed_auth else AUTH_TABLES):
         for policy in ('pilot_executor_select','pilot_executor_lock','pilot_executor_no_update'):
             statements.append(f'drop policy {policy} on {table}')
     for policy in ('pilot_executor_select','pilot_executor_insert'):
