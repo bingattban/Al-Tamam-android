@@ -164,6 +164,52 @@ def direct_role_boundary(connect, normal, claims, settle, rejected, fence_count)
     print('PASS: actual fence schema direct-login denial, lock privilege gap and private RLS isolation',flush=True)
 
 
+def managed_creator_rehearsal(connect):
+    """Transactional simulation of the hosted PostgreSQL 16+ creator boundary."""
+    from pilot_execution_candidate import (candidate_statements, LOGIN, EXECUTOR,
+        LOCK_TABLES, AUTH_TABLES, FENCE_TABLE, DEPENDENCIES)
+    with connect() as conn:
+        version=int(conn.execute('show server_version_num').fetchone()[0])
+        if version<160000:
+            print('SKIP: managed non-superuser rehearsal requires PostgreSQL 16+',flush=True)
+            conn.rollback()
+            return
+        # No real service roles, passwords, or remote connections. Roll back
+        # every change, including role creation and temporary ownership.
+        owner='pilot_managed_creator'
+        try:
+            conn.execute(f'create role {owner} login createrole bypassrls noinherit')
+            conn.execute(f'grant create on database postgres to {owner}')
+            for schema in ('public','at_private'):
+                conn.execute(f'alter schema {schema} owner to {owner}')
+            conn.execute('alter schema auth owner to supabase_auth_admin')
+            conn.execute(f'grant usage on schema auth to {owner}')
+            for table in AUTH_TABLES:
+                conn.execute(f'alter table {table} owner to supabase_auth_admin')
+                conn.execute(f'grant select,update on {table} to {owner}')
+            for table in LOCK_TABLES+(FENCE_TABLE,):
+                conn.execute(f'alter table {table} owner to {owner}')
+            for function in DEPENDENCIES:
+                conn.execute(f'alter function {function} owner to {owner}')
+            conn.execute(f'set session authorization {owner}')
+            row=conn.execute("select rolsuper,rolcreaterole,rolbypassrls from pg_roles where rolname=current_user").fetchone()
+            check(row==(False,True,True),'Expected non-superuser creator')
+            check(conn.execute("select has_table_privilege(current_user,'auth.users','UPDATE WITH GRANT OPTION')").fetchone()==(False,),
+                  'Managed fixture unexpectedly has Auth grant option')
+            for statement in candidate_statements(managed_auth=True):
+                conn.execute(statement)
+            check(conn.execute("select current_user=session_user, pg_has_role(current_user,%s,'SET'), pg_has_role(current_user,%s,'USAGE'), has_schema_privilege(%s,'at_pilot_exec','CREATE')",
+                               (EXECUTOR,EXECUTOR,EXECUTOR)).fetchone()==(True,False,False,False),
+                  'Managed creator temporary authority was not removed')
+        finally:
+            conn.rollback()
+        check(conn.execute("select count(*) from pg_roles where rolname in (%s,%s,%s)",(owner,LOGIN,EXECUTOR)).fetchone()==(0,),
+              'Managed rehearsal leaked roles')
+        check(conn.execute("select to_regnamespace('at_pilot_exec') is null").fetchone()==(True,),
+              'Managed rehearsal leaked schema')
+    print('PASS: non-superuser managed creator provisioning and rollback',flush=True)
+
+
 def integration(connect):
     org, shift, actor, admin, supervisor, sid, admin_sid, supervisor_sid, employee, other, present, absent = [str(uuid4()) for _ in range(12)]
 
@@ -731,6 +777,7 @@ def main():
     pilot_role_screen(connect, lambda: connect('altamam_fence_gateway'))
     pilot_privilege_inventory(connect, lambda: connect('altamam_fence_gateway'))
     pilot_catalog_drift(connect, lambda: connect('altamam_fence_gateway'))
+    managed_creator_rehearsal(connect)
     integration(connect)
 
 
