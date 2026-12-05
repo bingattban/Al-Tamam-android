@@ -153,7 +153,9 @@ class SyntheticAuthBinding(unittest.TestCase):
                 # Separate disposable database: the owner has already bound the manual root.
                 sql("create database altamam_supplemental;")
                 database = "altamam_supplemental"
-                sql(BOOTSTRAP)
+                # PostgreSQL roles are cluster-wide; reuse the four shim roles.
+                # All schema objects and default ACLs are database-local.
+                sql(BOOTSTRAP[BOOTSTRAP.index("create schema auth;"):])
                 sql("alter table auth.users add column email text unique, add column email_confirmed_at timestamptz;")
                 for schema, _ in plan:
                     sql(schema.content.decode("utf-8"))
