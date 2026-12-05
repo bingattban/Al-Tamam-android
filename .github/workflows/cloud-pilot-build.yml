@@ -1,0 +1,41 @@
+name: Al-Tamam Cloud Pilot Build (isolated)
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'tests/build_cloud_pilot.sh'
+      - 'tests/verify_cloud_pilot_build.py'
+      - '.github/workflows/cloud-pilot-build.yml'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'settings.gradle.kts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cloud-pilot-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3
+        with:
+          cache-read-only: true
+      - name: Verify pilot source contract
+        run: python3 tests/verify_cloud_pilot_build.py
+      - name: Build and verify both isolated APK manifests
+        id: pilot
+        shell: bash
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash tests/build_cloud_pilot.sh
+      - name: Upload isolated manual-acceptance debug APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Al-Tamam-Cloud-Pilot-debug
+          path: ${{ steps.pilot.outputs.directory }}
+          if-no-files-found: error
+          retention-days: 7
