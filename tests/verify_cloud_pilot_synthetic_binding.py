@@ -13,6 +13,7 @@ SEED = ROOT / "server/cloud_pilot_seed_synthetic.sql"
 BIND = ROOT / "server/cloud_pilot_bind_synthetic_accounts.sql"
 PREFLIGHT = ROOT / "server/cloud_pilot_auth_inventory_preflight.sql"
 MANUAL_ROOT = ROOT / "server/cloud_pilot_bind_manual_root.sql"
+REMAINING_ROLES = ROOT / "server/cloud_pilot_bind_remaining_roles.sql"
 
 
 def pinned_fixture_seed(seed):
@@ -35,7 +36,7 @@ def pinned_fixture_seed(seed):
 class SyntheticAuthBinding(unittest.TestCase):
     def test_scope_and_no_auth_writes(self):
         seed, bind = SEED.read_text(), BIND.read_text()
-        for source in (seed, bind, MANUAL_ROOT.read_text()):
+        for source in (seed, bind, MANUAL_ROOT.read_text(), REMAINING_ROLES.read_text()):
             self.assertIn("begin;", source)
             self.assertTrue(source.strip().endswith("commit;"))
             self.assertNotRegex(source.lower(), r"\b(?:insert\s+into|update|delete\s+from)\s+auth\.")
@@ -64,9 +65,10 @@ class SyntheticAuthBinding(unittest.TestCase):
             def run(name, *args, **kwargs):
                 return subprocess.run([bins[name], *map(str, args)], env=env,
                                       capture_output=True, text=True, timeout=90, **kwargs)
+            database = "postgres"
             def sql(source, success=True):
                 result = run("psql", "-X", "-w", "-qAt", "-h", sock, "-p", "55439",
-                             "-U", "altamam_test", "-d", "postgres", "-v", "ON_ERROR_STOP=1",
+                             "-U", "altamam_test", "-d", database, "-v", "ON_ERROR_STOP=1",
                              input=source)
                 if success:
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -146,6 +148,56 @@ class SyntheticAuthBinding(unittest.TestCase):
                 self.assertEqual(sql("select count(*) from public.at_memberships;"), "3")
                 self.assertEqual(sql(preflight), "BLOCK_EXISTING_BINDINGS|3|3|0|0|3|1")
                 sql(manual, success=False)
+                self.assertEqual(sql("select count(*) from public.at_memberships;"), "3")
+
+                # Separate disposable database: the owner has already bound the manual root.
+                sql("create database altamam_supplemental;")
+                database = "altamam_supplemental"
+                # PostgreSQL roles are cluster-wide; reuse the four shim roles.
+                # All schema objects and default ACLs are database-local.
+                sql(BOOTSTRAP[BOOTSTRAP.index("create schema auth;"):])
+                sql("alter table auth.users add column email text unique, add column email_confirmed_at timestamptz;")
+                for schema, _ in plan:
+                    sql(schema.content.decode("utf-8"))
+                sql(pinned_fixture_seed(seed))
+                supplemental = REMAINING_ROLES.read_text().replace(
+                    "REPLACE_WITH_APPROVED_TEST_EMAIL", "manualpilot@bingattban.com")
+                sql("insert into auth.users(id,email,email_confirmed_at) values (gen_random_uuid(),'manualpilot@bingattban.com',now());")
+                sql(manual)
+                root_query = "select row_to_json(m)::text from public.at_memberships m where role='super_admin';"
+                original_root = sql(root_query)
+                def unchanged_root_only():
+                    self.assertEqual(sql(root_query), original_root)
+                    self.assertEqual(sql("select count(*) from public.at_memberships;"), "1")
+                    self.assertEqual(sql("select count(*) from public.at_supervisor_scope;"), "0")
+                sql(supplemental, success=False)
+                unchanged_root_only()
+                sql("""insert into auth.users(id,email,email_confirmed_at) values
+                    (gen_random_uuid(),'pilotadmin@bingattban.com',now()),
+                    (gen_random_uuid(),'pilotsupervisor@bingattban.com',null);""")
+                sql(supplemental, success=False)
+                unchanged_root_only()
+                sql("update auth.users set email_confirmed_at=now() where email='pilotsupervisor@bingattban.com';")
+                sql(supplemental.replace("manualpilot@bingattban.com", "pilotadmin@bingattban.com"), success=False)
+                sql(supplemental.replace("1d716dd8-65d1-4f1d-a1a3-c0d2e5fc1d19", "00000000-0000-4000-8000-000000000099"), success=False)
+                sql(REMAINING_ROLES.read_text(), success=False)
+                unchanged_root_only()
+                sql("insert into auth.users(id,email,email_confirmed_at) values (gen_random_uuid(),'extra@bingattban.com',now());")
+                sql(supplemental, success=False)
+                sql("delete from auth.users where email='extra@bingattban.com';")
+                unchanged_root_only()
+                rehearsal = supplemental.replace("commit;", "select count(*) from public.at_memberships; rollback;")
+                self.assertEqual(sql(rehearsal), "3")
+                unchanged_root_only()
+                sql(supplemental)
+                self.assertEqual(sql(root_query), original_root)
+                self.assertEqual(sql("select string_agg(role,',' order by role) from public.at_memberships;"),
+                                 "admin,super_admin,supervisor")
+                self.assertEqual(sql("""select e.employee_code from public.at_supervisor_scope s
+                    join public.at_employees e on e.organization_id=s.organization_id and e.id=s.employee_id;"""),
+                                 "PILOT-ALLOW")
+                sql(supplemental, success=False)
+                self.assertEqual(sql(root_query), original_root)
                 self.assertEqual(sql("select count(*) from public.at_memberships;"), "3")
             finally:
                 if (data / "postmaster.pid").exists():
