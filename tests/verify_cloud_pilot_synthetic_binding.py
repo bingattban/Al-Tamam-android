@@ -13,6 +13,23 @@ SEED = ROOT / "server/cloud_pilot_seed_synthetic.sql"
 BIND = ROOT / "server/cloud_pilot_bind_synthetic_accounts.sql"
 
 
+def pinned_fixture_seed(seed):
+    """Only for the disposable cluster: reconstruct the reviewed staging fixture."""
+    seed = seed.replace("at_organizations(name) values ('ALTAMAM-PILOT-PRIMARY')",
+        "at_organizations(id,name) values ('b6b6027f-2dcf-4d22-a148-3580042c2594','ALTAMAM-PILOT-PRIMARY')")
+    seed = seed.replace("at_organizations(name) values ('ALTAMAM-PILOT-FOREIGN')",
+        "at_organizations(id,name) values ('e429d37c-7fa6-4eef-9ef7-4ce7c62b01e8','ALTAMAM-PILOT-FOREIGN')")
+    seed = seed.replace("at_employees(organization_id,employee_code", "at_employees(organization_id,id,employee_code")
+    for org, code, identity in (
+        ('primary_org','PILOT-SUP','c819ef6c-3d26-4ceb-9a40-5d1c3cb1611f'),
+        ('primary_org','PILOT-ALLOW','1d716dd8-65d1-4f1d-a1a3-c0d2e5fc1d19'),
+        ('primary_org','PILOT-DENY','3f8203fc-d892-4898-88a9-d4cb829323fc'),
+        ('foreign_org','PILOT-FOREIGN','c95134c9-07b1-4f9b-a263-554b7f95c763'),
+    ):
+        seed = seed.replace(f"({org},'{code}',", f"({org},'{identity}','{code}',")
+    return seed
+
+
 class SyntheticAuthBinding(unittest.TestCase):
     def test_scope_and_no_auth_writes(self):
         seed, bind = SEED.read_text(), BIND.read_text()
@@ -61,7 +78,7 @@ class SyntheticAuthBinding(unittest.TestCase):
                 for schema, _ in plan:
                     sql(schema.content.decode("utf-8"))
                 seed, bind = SEED.read_text(), BIND.read_text()
-                sql(seed)
+                sql(pinned_fixture_seed(seed))
                 sql(seed, success=False)
                 sql(bind, success=False)
                 self.assertEqual(sql("select count(*) from public.at_memberships;"), "0")
@@ -72,6 +89,15 @@ class SyntheticAuthBinding(unittest.TestCase):
                 sql(bind, success=False)
                 self.assertEqual(sql("select count(*) from public.at_memberships;"), "0")
                 sql("update auth.users set email_confirmed_at=now() where email_confirmed_at is null;")
+                # Test a wrong-but-matching-name
+                # fixture by altering only the guard's expected allowed UUID.
+                # This simulates a mismatched deployment binding without rewriting
+                # employee identifiers protected by immutable history.
+                wrong = bind.replace('1d716dd8-65d1-4f1d-a1a3-c0d2e5fc1d19',
+                                     '00000000-0000-4000-8000-000000000099')
+                self.assertNotEqual(wrong, bind)
+                sql(wrong, success=False)
+                self.assertEqual(sql("select count(*) from public.at_memberships;"), "0")
                 sql(bind)
                 self.assertEqual(sql("select string_agg(role,',' order by role) from public.at_memberships;"),
                                  "admin,super_admin,supervisor")
