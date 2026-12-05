@@ -135,12 +135,21 @@ object CloudServerConfig {
     /** A request description only; no I/O, body, retries or session authorization.
      * The future transport must honor followRedirects and independently validate server responses.
      */
+    internal class MembershipFilter(val organizationId: UUID, val userId: UUID) {
+        init { require(organizationId != UUID(0, 0) && userId != UUID(0, 0)) }
+        fun path(): String = "/rest/v1/at_memberships?select=organization_id,user_id,role,active" +
+            "&organization_id=eq.$organizationId&user_id=eq.$userId&limit=2"
+        override fun toString() = "MembershipFilter(redacted)"
+    }
+
     internal class AuthRequest internal constructor(
         config: HostedConfig,
         route: AuthRoute,
-        private val accessToken: String?
+        private val accessToken: String?,
+        membership: MembershipFilter? = null
     ) {
-        val url = config.endpoint + route.path
+        init { require(membership == null || route == AuthRoute.CURRENT_USER) }
+        val url = config.endpoint + (membership?.path() ?: route.path)
         val method = route.method
         internal val needsBody = route == AuthRoute.PASSWORD || route == AuthRoute.REFRESH
         internal val expectsEmptyResponse = route == AuthRoute.LOCAL_LOGOUT
@@ -164,6 +173,12 @@ object CloudServerConfig {
         fun authRequest(route: AuthRoute, accessToken: String? = null): AuthRequest? {
             if (!validSession(route, accessToken)) return null
             return AuthRequest(this, route, accessToken)
+        }
+        /** Fixed read-only membership query; UUIDs are typed, never caller-supplied URL text. */
+        fun membershipRequest(organizationId: UUID, userId: UUID, accessToken: String): AuthRequest? {
+            if (!validSession(AuthRoute.CURRENT_USER, accessToken) ||
+                organizationId == UUID(0, 0) || userId == UUID(0, 0)) return null
+            return AuthRequest(this, AuthRoute.CURRENT_USER, accessToken, MembershipFilter(organizationId, userId))
         }
         override fun toString(): String = "HostedConfig(redacted)"
     }
