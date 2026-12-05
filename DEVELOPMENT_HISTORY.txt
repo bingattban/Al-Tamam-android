@@ -2280,3 +2280,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Android cloud membership observation | 2026-12-05]
 - PR #83 exact head fd8a618a3bc32714a07628a564fb6d639a1eb0a7 passed 7/7 (47444448601); merged 8c647a4879cd1401178647a59afdefca7575a910. Prior main run 47444207315 passed.
 - Add typed fixed read-only membership route, strict one-row RLS response parsing and single-flight Android auth adapter membership observation with fresh identity, fail-closed state and ten Kotlin regression cases. Preserve all local isolation gates and existing auth routes; no INTERNET, default live opener, UI wiring, SQL or deployment changes. CI pending.
+
+[Atomic Android organization sign-in | 2026-12-05]
+- PR #84 exact head 3cb5ee74f5bc84fe60edc43d1aa463598efb163e passed 7/7 (47515044013); merged 20a4cee7d71531dc373924d800a53ad975f7692e. All 1513 Python host tests passed. Both the fixed route isolation contract and reviewed protected pin passed.
+- Add loginForOrganization to the disconnected Android adapter: password, verified identity, then typed RLS membership under one ticket. Publish no intermediate local session; reject invalid membership, cancellation, clock rollback, expiry and transport failure. Eight added Kotlin regression cases; existing identity-only methods unchanged in behavior. No manifest, live opener, UI, SQL, protected inventory or signing changes. CI pending; no staging or production deployment.
