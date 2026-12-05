@@ -11,6 +11,7 @@ from schema_setup_plan import verify_plan
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "server/cloud_pilot_seed_synthetic.sql"
 BIND = ROOT / "server/cloud_pilot_bind_synthetic_accounts.sql"
+PREFLIGHT = ROOT / "server/cloud_pilot_auth_inventory_preflight.sql"
 
 
 def pinned_fixture_seed(seed):
@@ -41,6 +42,10 @@ class SyntheticAuthBinding(unittest.TestCase):
         self.assertIn("set transaction isolation level serializable;", bind)
         self.assertEqual(bind.count("email_confirmed_at is not null"), 3)
         self.assertIn("values(primary_org,supervisor_id,allowed_employee)", bind)
+        preflight = PREFLIGHT.read_text().lower()
+        self.assertIn("repeatable read read only", preflight)
+        self.assertTrue(preflight.strip().endswith("rollback;"))
+        self.assertNotRegex(preflight, r"(?m)^\s*(?:insert|update|delete|commit|grant|revoke|alter|drop|truncate|create)\b")
 
     def test_disposable_postgres(self):
         env = clean_environment()
@@ -79,6 +84,13 @@ class SyntheticAuthBinding(unittest.TestCase):
                     sql(schema.content.decode("utf-8"))
                 seed, bind = SEED.read_text(), BIND.read_text()
                 sql(pinned_fixture_seed(seed))
+                preflight = PREFLIGHT.read_text()
+                self.assertEqual(sql(preflight), "BLOCK_MISSING_PILOT_AUTH|0|0|0|0|0|0")
+                sql("insert into auth.users(id,email,email_confirmed_at) values (gen_random_uuid(),'outside@bingattban.com',now());")
+                self.assertEqual(sql(preflight), "BLOCK_UNEXPECTED_AUTH|1|0|1|0|0|0")
+                sql(bind, success=False)
+                self.assertEqual(sql("select count(*) from public.at_memberships;"), "0")
+                sql("delete from auth.users where email='outside@bingattban.com';")
                 sql(seed, success=False)
                 sql(bind, success=False)
                 self.assertEqual(sql("select count(*) from public.at_memberships;"), "0")
@@ -88,7 +100,14 @@ class SyntheticAuthBinding(unittest.TestCase):
                     (gen_random_uuid(),'pilotsupervisor@bingattban.com',null);""")
                 sql(bind, success=False)
                 self.assertEqual(sql("select count(*) from public.at_memberships;"), "0")
+                self.assertEqual(sql(preflight), "BLOCK_INELIGIBLE_AUTH|3|3|0|1|0|0")
                 sql("update auth.users set email_confirmed_at=now() where email_confirmed_at is null;")
+                self.assertEqual(sql(preflight), "AUTH_INVENTORY_READY_ONLY|3|3|0|0|0|0")
+                sql("insert into auth.users(id,email,email_confirmed_at) values (gen_random_uuid(),'outside@bingattban.com',now());")
+                self.assertEqual(sql(preflight), "BLOCK_UNEXPECTED_AUTH|4|3|1|0|0|0")
+                sql(bind, success=False)
+                self.assertEqual(sql("select count(*) from public.at_memberships;"), "0")
+                sql("delete from auth.users where email='outside@bingattban.com';")
                 # Test a wrong-but-matching-name
                 # fixture by altering only the guard's expected allowed UUID.
                 # This simulates a mismatched deployment binding without rewriting
@@ -106,6 +125,7 @@ class SyntheticAuthBinding(unittest.TestCase):
                                  "PILOT-ALLOW")
                 sql(bind, success=False)
                 self.assertEqual(sql("select count(*) from public.at_memberships;"), "3")
+                self.assertEqual(sql(preflight), "BLOCK_EXISTING_BINDINGS|3|3|0|0|3|1")
             finally:
                 if (data / "postmaster.pid").exists():
                     stopped = run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "30", "stop")
