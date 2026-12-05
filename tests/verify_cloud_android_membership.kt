@@ -204,5 +204,102 @@ fun main() {
             result.transport == T.Failure.LINK_NOT_APPROVED)
         check(disconnected.confirmedUser() == null)
     }
+    fun boundLogin() {
+        prepareLogin()
+        handler = { req, _ -> response(if (req.method == "POST") session
+            else if (req.url.endsWith("/auth/v1/user")) user else array()) }
+        check(a.loginForOrganization("ahmed", "abc123", org) is A.Result.MembershipObserved)
+        check(calls == 3)
+    }
+    val rotatedSession = session.replace("abc.def.ghi", "jkl.mno.pqr").replace("refresh1", "refresh2")
+    test("bound refresh rotates token and re-observes current server role") {
+        boundLogin()
+        clock = 61000
+        handler = { req, body ->
+            check(a.confirmedUser() == null)
+            when (calls) {
+                4 -> { check(req.url.endsWith("grant_type=refresh_token") && body!!.decodeToString() == """{"refresh_token":"refresh1"}""")
+                    response(rotatedSession) }
+                5 -> { check(req.url.endsWith("/auth/v1/user") && req.headers()["Authorization"] == "Bearer jkl.mno.pqr"); response(user) }
+                6 -> { check(req.url.contains("organization_id=eq.$org&user_id=eq.$userId") &&
+                    req.headers()["Authorization"] == "Bearer jkl.mno.pqr")
+                    response(array(row("admin"))) }
+                else -> error("unexpected request")
+            }
+        }
+        check(a.refresh() == A.Result.MembershipObserved(org, userId, S.MembershipRole.ADMIN))
+        check(a.confirmedUser() == userId && calls == 6)
+        handler = { req, body ->
+            if (req.method == "POST") {
+                check(body!!.decodeToString() == """{"refresh_token":"refresh2"}""")
+                response(rotatedSession.replace("refresh2", "refresh3"))
+            } else response(if (req.url.endsWith("/auth/v1/user")) user else array())
+        }
+        check(a.refresh() == A.Result.MembershipObserved(org, userId, S.MembershipRole.SUPERVISOR))
+        check(calls == 9)
+    }
+    test("bound refresh fails closed for revoked or mismatched membership") {
+        for (value in listOf("[]", array(row(active="false")), array(row(organization=other)), array(row(uid=other)), array(row()+","+row()))) {
+            boundLogin()
+            handler = { req, _ -> response(if (req.method == "POST") rotatedSession
+                else if (req.url.endsWith("/auth/v1/user")) user else value) }
+            reject(a.refresh(), A.Failure.MEMBERSHIP_REJECTED)
+            reject(a.refresh(), A.Failure.NO_SESSION)
+            check(calls == 6)
+        }
+    }
+    test("bound refresh rejects network failure without retry") {
+        for (failAt in listOf(4, 5, 6)) {
+            boundLogin()
+            handler = { req, _ ->
+                if (calls == failAt) T.Result.Rejected(T.Failure.TIMEOUT)
+                else response(if (req.method == "POST") rotatedSession else if (req.url.endsWith("/auth/v1/user")) user else array())
+            }
+            reject(a.refresh(), A.Failure.TRANSPORT)
+            reject(a.refresh(), A.Failure.NO_SESSION)
+            check(calls == failAt)
+        }
+    }
+    test("bound refresh cannot change identity") {
+        boundLogin()
+        handler = { _, _ -> response(rotatedSession.replace(userId.toString(), other.toString())) }
+        reject(a.refresh(), A.Failure.INVALID_RESPONSE)
+        check(calls == 4)
+    }
+    test("bound refresh rejects late or cancelled membership response") {
+        for (cancel in listOf(false, true)) {
+            boundLogin()
+            handler = { req, _ -> response(if (req.method == "POST") rotatedSession
+                else if (req.url.endsWith("/auth/v1/user")) user else {
+                    if (cancel) a.clear() else clock = 61000
+                    array()
+                }) }
+            reject(a.refresh(), if (cancel) A.Failure.CANCELLED else A.Failure.EXPIRED)
+            check(calls == 6)
+        }
+    }
+    test("bound revalidation uses fresh membership rather than identity alone") {
+        boundLogin()
+        handler = { req, _ -> response(if (req.url.endsWith("/auth/v1/user")) user else array(row("admin"))) }
+        check(a.revalidate() == A.Result.MembershipObserved(org, userId, S.MembershipRole.ADMIN))
+        check(calls == 5)
+        handler = { req, _ -> response(if (req.url.endsWith("/auth/v1/user")) user else "[]") }
+        reject(a.revalidate(), A.Failure.MEMBERSHIP_REJECTED)
+        check(calls == 7)
+    }
+    test("bound membership cannot switch organization without new sign-in") {
+        boundLogin()
+        reject(a.readMembership(other), A.Failure.MEMBERSHIP_REJECTED)
+        check(calls == 3)
+        reject(a.refresh(), A.Failure.NO_SESSION)
+        check(calls == 3)
+    }
+    test("legacy identity-only login does not inherit a previous organization") {
+        boundLogin()
+        handler = { req, _ -> response(if (req.method == "POST") session else user) }
+        check(a.login("ahmed", "abc123") is A.Result.Confirmed)
+        check(a.refresh() is A.Result.Confirmed)
+        check(calls == 7)
+    }
     println("Cloud Android membership observation: $n cases passed")
 }
