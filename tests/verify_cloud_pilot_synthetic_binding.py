@@ -209,6 +209,60 @@ class SyntheticAuthBinding(unittest.TestCase):
                 sql(supplemental, success=False)
                 self.assertEqual(sql(root_query), original_root)
                 self.assertEqual(sql("select count(*) from public.at_memberships;"), "3")
+                # Extend the disposable pilot database, not the protected schema fixtures.
+                # Resolve actors before switching to the intentionally restricted Auth role.
+                actor_snapshot = sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;")
+                self.assertEqual(len(actor_snapshot.split(",")), 3)
+                self.assertEqual(sql("""
+begin;
+do $actors$ begin
+    perform set_config('altamam.test_hook_actors',
+        (select jsonb_object_agg(role,user_id)::text from public.at_memberships), true);
+end $actors$;
+set local role supabase_auth_admin;
+do $before$ declare actor record; method text; claims jsonb; event jsonb; begin
+    for actor in select * from jsonb_each_text(current_setting('altamam.test_hook_actors')::jsonb) loop
+        foreach method in array array['password','token_refresh'] loop
+            claims := jsonb_build_object('role','authenticated','sub',actor.value,'probe','synthetic');
+            event := jsonb_build_object('user_id',actor.value,'claims',claims,'authentication_method',method);
+            if at_access.block_supervisor_leave_token(event) is distinct from jsonb_build_object('claims',claims) then
+                raise exception 'eligible pilot claims changed or rejected';
+            end if;
+        end loop;
+    end loop;
+end $before$;
+reset role;
+insert into public.at_leave_permission_grants(organization_id,id,grant_type,scope_type,start_date,end_date)
+ values('b6b6027f-2dcf-4d22-a148-3580042c2594','ab000000-0000-4000-8000-000000000001','leave','individual',
+ (statement_timestamp() at time zone 'Asia/Aden')::date,(statement_timestamp() at time zone 'Asia/Aden')::date);
+insert into public.at_leave_permission_members values
+ ('b6b6027f-2dcf-4d22-a148-3580042c2594','ab000000-0000-4000-8000-000000000001','c819ef6c-3d26-4ceb-9a40-5d1c3cb1611f');
+update public.at_leave_permission_grants set is_frozen=true
+ where organization_id='b6b6027f-2dcf-4d22-a148-3580042c2594' and id='ab000000-0000-4000-8000-000000000001';
+set local role supabase_auth_admin;
+do $after$ declare actor record; method text; claims jsonb; event jsonb; response jsonb; begin
+    for actor in select * from jsonb_each_text(current_setting('altamam.test_hook_actors')::jsonb) loop
+        foreach method in array array['password','token_refresh'] loop
+            claims := jsonb_build_object('role','authenticated','sub',actor.value,'probe','synthetic');
+            event := jsonb_build_object('user_id',actor.value,'claims',claims,'authentication_method',method);
+            response := at_access.block_supervisor_leave_token(event);
+            if actor.key='supervisor' then
+                if (response->'error'->>'http_code') is distinct from '403' or response ? 'claims' then
+                    raise exception 'supervisor on leave accepted by hook';
+                end if;
+            elsif response is distinct from jsonb_build_object('claims',claims) then
+                raise exception 'administrator claims changed or rejected';
+            end if;
+        end loop;
+    end loop;
+end $after$;
+reset role;
+select 'PILOT_HOOK_12_CASES_PASS';
+rollback;
+"""), "PILOT_HOOK_12_CASES_PASS")
+                self.assertEqual(sql("select count(*) from public.at_leave_permission_grants;"), "0")
+                self.assertEqual(sql("select count(*) from public.at_leave_permission_members;"), "0")
+                self.assertEqual(sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;"), actor_snapshot)
             finally:
                 if (data / "postmaster.pid").exists():
                     stopped = run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "30", "stop")
