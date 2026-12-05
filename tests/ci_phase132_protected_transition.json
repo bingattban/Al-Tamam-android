@@ -197,7 +197,7 @@
     },
     "tests/verify_phase05i_cloud_security.py": {
       "previous": "71b311a0a0d417984ca85ac1a24594a0eb2b9d95",
-      "current": "413a5de95a3aa240f8641782923786eb9b51d3e8",
+      "current": "a8ac2996508606b8061c008a2dc3b1e945f20086",
       "scope": "local-security-and-data-integrity-tests"
     },
     "tests/verify_release_source_security.py": {

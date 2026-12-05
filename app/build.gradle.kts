@@ -40,8 +40,18 @@ if (officialSigning) {
 val sqlcipherProbe = providers.gradleProperty("sqlcipherProbe").orNull == "true"
 // Only opt-in acceptance builds use a different Android sandbox/UID.
 val acceptanceSandbox = sqlcipherProbe || providers.gradleProperty("acceptanceSandbox").orNull == "true"
+val cloudPilot = providers.gradleProperty("cloudPilot").orNull == "true"
+if (cloudPilot) {
+    require(acceptanceSandbox && !sqlcipherProbe && !officialSigning && !keystorePropsFile.exists()) {
+        "Cloud pilot requires an isolated unsigned debug acceptance workspace"
+    }
+}
 
 android {
+    if (cloudPilot) {
+        sourceSets.getByName("debug").manifest.srcFile("src/cloudPilot/AndroidManifest.xml")
+        sourceSets.getByName("debug").kotlin.directories += "src/cloudPilot/java"
+    }
     if (sqlcipherProbe) {
         sourceSets.getByName("androidTest").kotlin.directories += "src/sqlcipherProbe/java"
     }

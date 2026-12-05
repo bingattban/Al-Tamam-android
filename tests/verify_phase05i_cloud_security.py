@@ -60,11 +60,20 @@ class CloudSecurityPreparation(unittest.TestCase):
         self.assertIn('CloudAuthTransport()::execute', adapter)
 
     def test_network_permission_absent_in_all_source_manifests(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'server'))
+        from cloud_readiness_review import reviewed_pilot_manifest
         key = '{http://schemas.android.com/apk/res/android}name'
+        pilot = ROOT / 'app/src/cloudPilot/AndroidManifest.xml'
+        self.assertTrue(pilot.is_file() and not pilot.is_symlink())
         for manifest in (ROOT / 'app/src').rglob('AndroidManifest.xml'):
+            self.assertFalse(manifest.is_symlink(), str(manifest))
+            if manifest == pilot:
+                self.assertTrue(reviewed_pilot_manifest(manifest), str(manifest))
+                continue
             root = ET.parse(manifest).getroot()
             for node in root.iter():
-                if node.tag.startswith('uses-permission'):
+                if node.tag.rsplit('}', 1)[-1].startswith('uses-permission'):
                     self.assertNotEqual(node.get(key), 'android.permission.INTERNET', str(manifest))
 
     def test_adapter_not_activated(self):

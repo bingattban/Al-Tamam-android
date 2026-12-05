@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Build only: no test accounts, hosted calls, release credentials or installation.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ ! -e release.properties && ! -L release.properties && "${ALTAMAM_SIGNED_RELEASE:-}" != true ]]
+python3 tests/check_build_integrity.py wrapper
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+[[ -n "$sdk" ]]
+aapt="$sdk/build-tools/36.0.0/aapt2"
+[[ -x "$aapt" ]]
+out=$(mktemp -d "${TMPDIR:-/tmp}/altamam-cloud-pilot.XXXXXXXX")
+args=(--console=plain --no-build-cache --no-configuration-cache)
+bash gradlew "${args[@]}" -PacceptanceSandbox=true :app:assembleDebug
+normal=app/build/outputs/apk/debug/app-debug.apk
+[[ -f "$normal" ]]
+"$aapt" dump badging "$normal" > "$out/normal.txt"
+grep -F "package: name='com.altamam.app.acceptance'" "$out/normal.txt"
+if grep -Fq 'android.permission.INTERNET' "$out/normal.txt" ||
+   grep -Fq 'CloudPilotActivity' "$out/normal.txt"; then
+    echo 'Normal acceptance APK includes pilot network surface' >&2
+    exit 1
+fi
+bash gradlew "${args[@]}" -PacceptanceSandbox=true -PcloudPilot=true :app:lintDebug :app:assembleDebug
+[[ -f "$normal" ]]
+"$aapt" dump badging "$normal" > "$out/pilot.txt"
+grep -F "package: name='com.altamam.app.acceptance'" "$out/pilot.txt"
+grep -F "uses-permission: name='android.permission.INTERNET'" "$out/pilot.txt"
+grep -F "launchable-activity: name='com.altamam.app.pilot.CloudPilotActivity'" "$out/pilot.txt"
+if grep -Fq "launchable-activity: name='com.altamam.app.ui.LoginActivity'" "$out/pilot.txt"; then
+    echo 'Pilot unexpectedly exposes local sign-in' >&2
+    exit 1
+fi
+# Output deliberately separate from normal signed/test APK publication.
+mkdir -p "$out/delivery"
+cp "$normal" "$out/delivery/Al-Tamam-Cloud-Pilot-debug.apk"
+(cd "$out/delivery" && sha256sum Al-Tamam-Cloud-Pilot-debug.apk > SHA256SUMS)
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    printf 'directory=%s\n' "$out/delivery" >> "$GITHUB_OUTPUT"
+fi
+printf 'CLOUD_PILOT_BUILD_MATCH (not live acceptance): %s\n' "$out/delivery"
