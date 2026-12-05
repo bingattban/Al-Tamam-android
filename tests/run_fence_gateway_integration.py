@@ -292,6 +292,22 @@ def integration(connect):
     # Positive restricted execution, in a separate disposable role fixture.
     from pilot_execution_candidate import candidate_statements, cleanup_statements, LOGIN, EXECUTOR
     from cloud_pilot_plan import screen_pilot_role
+    # Negative preflight: the original exact private helper must not drift or
+    # gain another caller. All modifications below are rolled back locally.
+    for mutation in (
+        'alter function at_private.require_session_binding(uuid,uuid) stable',
+        'grant execute on function at_private.require_session_binding(uuid,uuid) to authenticated',
+    ):
+        with connect() as conn:
+            conn.execute(mutation)
+            try:
+                conn.execute(candidate_statements(managed_auth=True)[0])
+            except Exception as exc:
+                check(getattr(exc,'sqlstate',None)=='42501', 'Unexpected managed preflight error')
+                conn.rollback()
+            else:
+                conn.rollback()
+                raise RuntimeError('Managed Auth preflight accepted helper drift')
     with connect() as conn:
         for statement in candidate_statements(managed_auth=True):
             conn.execute(statement)
