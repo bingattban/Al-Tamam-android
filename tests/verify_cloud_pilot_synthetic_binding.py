@@ -263,6 +263,23 @@ rollback;
                 self.assertEqual(sql("select count(*) from public.at_leave_permission_grants;"), "0")
                 self.assertEqual(sql("select count(*) from public.at_leave_permission_members;"), "0")
                 self.assertEqual(sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;"), actor_snapshot)
+                # Run the exact hosted rehearsal on the disposable staging-shaped database.
+                # It must refuse fixture drift and must never persist grants.
+                hosted = (ROOT / "server/cloud_pilot_hook_leave_rehearsal.sql").read_text()
+                self.assertTrue(hosted.strip().endswith("rollback;"))
+                self.assertNotRegex(hosted.lower(), r"(?m)^\s*(?:commit|grant|revoke|alter|drop|truncate|create)\b")
+                self.assertNotRegex(hosted.lower(), r"\b(?:insert\s+into|update|delete\s+from)\s+auth\.")
+                self.assertEqual(sql(hosted), "PILOT_HOOK_LEAVE_REHEARSAL_PASS|30")
+                self.assertEqual(sql("select count(*) from public.at_leave_permission_grants;"), "0")
+                self.assertEqual(sql("select count(*) from public.at_leave_permission_members;"), "0")
+                self.assertEqual(sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;"), actor_snapshot)
+                sql(hosted.replace("c95134c9-07b1-4f9b-a263-554b7f95c763", "00000000-0000-4000-8000-000000000099"), success=False)
+                sql("insert into auth.users(id,email,email_confirmed_at) values (gen_random_uuid(),'extra@bingattban.com',now());")
+                sql(hosted, success=False)
+                sql("delete from auth.users where email='extra@bingattban.com';")
+                self.assertEqual(sql("select count(*) from public.at_leave_permission_grants;"), "0")
+                self.assertEqual(sql("select count(*) from public.at_leave_permission_members;"), "0")
+                self.assertEqual(sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;"), actor_snapshot)
             finally:
                 if (data / "postmaster.pid").exists():
                     stopped = run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "30", "stop")
