@@ -142,14 +142,23 @@ object CloudServerConfig {
         override fun toString() = "MembershipFilter(redacted)"
     }
 
+    internal class EmployeeIdentityFilter(val organizationId: UUID, val employeeId: UUID) {
+        init { require(organizationId != UUID(0, 0) && employeeId != UUID(0, 0)) }
+        fun path(): String = "/rest/v1/at_employees?select=organization_id,id" +
+            "&organization_id=eq.$organizationId&id=eq.$employeeId&limit=2"
+        override fun toString() = "EmployeeIdentityFilter(redacted)"
+    }
+
     internal class AuthRequest internal constructor(
         config: HostedConfig,
         route: AuthRoute,
         private val accessToken: String?,
-        membership: MembershipFilter? = null
+        membership: MembershipFilter? = null,
+        employee: EmployeeIdentityFilter? = null
     ) {
         init { require(membership == null || route == AuthRoute.CURRENT_USER) }
-        val url = config.endpoint + (membership?.path() ?: route.path)
+        init { require(employee == null || (membership == null && route == AuthRoute.CURRENT_USER)) }
+        val url = config.endpoint + (membership?.path() ?: employee?.path() ?: route.path)
         val method = route.method
         internal val needsBody = route == AuthRoute.PASSWORD || route == AuthRoute.REFRESH
         internal val expectsEmptyResponse = route == AuthRoute.LOCAL_LOGOUT
@@ -179,6 +188,13 @@ object CloudServerConfig {
             if (!validSession(AuthRoute.CURRENT_USER, accessToken) ||
                 organizationId == UUID(0, 0) || userId == UUID(0, 0)) return null
             return AuthRequest(this, AuthRoute.CURRENT_USER, accessToken, MembershipFilter(organizationId, userId))
+        }
+        /** Typed read-only identity projection; no arbitrary query or write route. */
+        fun employeeIdentityRequest(organizationId: UUID, employeeId: UUID, accessToken: String): AuthRequest? {
+            if (!validSession(AuthRoute.CURRENT_USER, accessToken) ||
+                organizationId == UUID(0, 0) || employeeId == UUID(0, 0)) return null
+            return AuthRequest(this, AuthRoute.CURRENT_USER, accessToken,
+                employee = EmployeeIdentityFilter(organizationId, employeeId))
         }
         override fun toString(): String = "HostedConfig(redacted)"
     }
