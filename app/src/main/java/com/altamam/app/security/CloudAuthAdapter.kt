@@ -11,9 +11,12 @@ internal class CloudAuthAdapter(
     private val send: (CloudServerConfig.AuthRequest, ByteArray?) -> CloudAuthTransport.Result =
         CloudAuthTransport()::execute
 ) {
-    enum class Failure { BUSY, INVALID_INPUT, NO_SESSION, TRANSPORT, INVALID_RESPONSE, IDENTITY_MISMATCH, EXPIRED, CANCELLED }
+    enum class Failure { BUSY, INVALID_INPUT, NO_SESSION, TRANSPORT, INVALID_RESPONSE, IDENTITY_MISMATCH, EXPIRED, CANCELLED, MEMBERSHIP_REJECTED }
     sealed interface Result {
         data class Confirmed(val userId: UUID) : Result
+        /** Point-in-time server observation, never permission for a subsequent operation. */
+        data class MembershipObserved(val organizationId: UUID, val userId: UUID,
+                                      val role: CloudSessionPreflight.MembershipRole) : Result
         data object RemoteLogoutAccepted : Result
         data class Rejected(val reason: Failure, val transport: CloudAuthTransport.Failure? = null, val status: Int? = null) : Result
     }
@@ -78,6 +81,56 @@ internal class CloudAuthAdapter(
             }
         } catch (_: Exception) { Result.Rejected(Failure.INVALID_RESPONSE) }
         return finish(ticket, old.takeIf { result is Result.Confirmed }, result, verifiedAt)
+    }
+
+    /** Fixed read-only RLS membership observation after a fresh identity check.
+     * Keep the existing single-flight gate through both requests; never expose a token.
+     * No local role fallback, refresh, write, persistence or UI activation.
+     */
+    fun readMembership(organizationId: UUID): Result {
+        if (organizationId == UUID(0, 0)) return Result.Rejected(Failure.INVALID_INPUT)
+        val ticket = begin() ?: return Result.Rejected(Failure.BUSY)
+        val old = ticket.previous ?: return finish(ticket, null, Result.Rejected(Failure.NO_SESSION))
+        val start = elapsedMs()
+        if (ticket.verifiedAt == null || start < ticket.verifiedAt || !old.usableAt(start)) {
+            return finish(ticket, null, Result.Rejected(Failure.EXPIRED))
+        }
+        var verifiedAt: Long? = null
+        val result = try {
+            if (cancelled(ticket)) Result.Rejected(Failure.CANCELLED)
+            else when (val user = send(requireNotNull(config.authRequest(
+                CloudServerConfig.AuthRoute.CURRENT_USER, old.accessToken)), null)) {
+                is CloudAuthTransport.Result.Rejected -> rejected(user)
+                is CloudAuthTransport.Result.Reply -> {
+                    val matches = try {
+                        user.status == 200 && CloudSessionPreflight.matchesCurrentUser(user.json, old)
+                    } finally { user.json.fill(0) }
+                    val identityAt = elapsedMs()
+                    if (!matches) Result.Rejected(Failure.IDENTITY_MISMATCH)
+                    else if (identityAt < start || !old.usableAt(identityAt)) Result.Rejected(Failure.EXPIRED)
+                    else if (cancelled(ticket)) Result.Rejected(Failure.CANCELLED)
+                    else when (val membership = send(requireNotNull(config.membershipRequest(
+                        organizationId, old.userId, old.accessToken)), null)) {
+                        is CloudAuthTransport.Result.Rejected -> rejected(membership)
+                        is CloudAuthTransport.Result.Reply -> {
+                            val role = try {
+                                if (membership.status == 200)
+                                    CloudSessionPreflight.parseMembership(membership.json, organizationId, old.userId)
+                                else null
+                            } finally { membership.json.fill(0) }
+                            val received = elapsedMs()
+                            if (received < identityAt || !old.usableAt(received)) Result.Rejected(Failure.EXPIRED)
+                            else if (role == null) Result.Rejected(Failure.MEMBERSHIP_REJECTED)
+                            else {
+                                verifiedAt = received
+                                Result.MembershipObserved(organizationId, old.userId, role)
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) { Result.Rejected(Failure.INVALID_RESPONSE) }
+        return finish(ticket, old.takeIf { result is Result.MembershipObserved }, result, verifiedAt)
     }
 
     fun login(username: String, password: String): Result {
