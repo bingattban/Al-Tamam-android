@@ -119,5 +119,90 @@ fun main() {
         reject(a.readMembership(UUID(0, 0)), A.Failure.INVALID_INPUT)
         check(calls == 0)
     }
+    fun prepareLogin() {
+        a.clear(); clock = 1000; calls = 0
+    }
+    test("organization sign-in publishes no intermediate identity") {
+        for ((role, expected) in listOf("super_admin" to S.MembershipRole.SUPER_ADMIN,
+            "admin" to S.MembershipRole.ADMIN, "supervisor" to S.MembershipRole.SUPERVISOR)) {
+            prepareLogin()
+            val bytes = array(row(role)).toByteArray()
+            handler = { req, body ->
+                check(a.confirmedUser() == null)
+                check(a.refresh() == A.Result.Rejected(A.Failure.BUSY))
+                when (calls) {
+                    1 -> { check(req.method == "POST" && body != null); response(session) }
+                    2 -> { check(req.url.endsWith("/auth/v1/user") && body == null); response(user) }
+                    3 -> { check(req.method == "GET" && body == null)
+                        check(req.url.contains("organization_id=eq.$org&user_id=eq.$userId"))
+                        check(req.headers()["Authorization"] == "Bearer abc.def.ghi")
+                        T.Result.Reply(200, bytes) }
+                    else -> error("unexpected request")
+                }
+            }
+            check(a.loginForOrganization("ahmed", "abc123", org) == A.Result.MembershipObserved(org, userId, expected))
+            check(calls == 3 && a.confirmedUser() == userId && bytes.all { it == 0.toByte() })
+        }
+    }
+    test("organization sign-in rejects missing inactive mismatched or duplicate membership") {
+        for (value in listOf("[]", array(row(active="false")), array(row(organization=other)), array(row(uid=other)),
+            array(row()+","+row()), array(row("owner")))) {
+            prepareLogin()
+            handler = { req, _ -> response(if (req.method == "POST") session
+                else if (req.url.endsWith("/auth/v1/user")) user else value) }
+            reject(a.loginForOrganization("ahmed", "abc123", org), A.Failure.MEMBERSHIP_REJECTED)
+            check(calls == 3)
+            reject(a.readMembership(org), A.Failure.NO_SESSION)
+            check(calls == 3)
+        }
+    }
+    test("organization sign-in identity mismatch stops before membership") {
+        prepareLogin()
+        handler = { req, _ -> response(if (req.method == "POST") session else user.replace(userId.toString(), other.toString())) }
+        reject(a.loginForOrganization("ahmed", "abc123", org), A.Failure.IDENTITY_MISMATCH)
+        check(calls == 2)
+    }
+    test("organization sign-in membership transport error leaves no session") {
+        prepareLogin()
+        handler = { req, _ -> if (req.method == "POST") response(session)
+            else if (req.url.endsWith("/auth/v1/user")) response(user)
+            else T.Result.Rejected(T.Failure.NETWORK) }
+        reject(a.loginForOrganization("ahmed", "abc123", org), A.Failure.TRANSPORT)
+        check(calls == 3)
+    }
+    test("organization sign-in expired or backwards clock during membership") {
+        for (badClock in listOf(61000L, 999L)) {
+            prepareLogin()
+            handler = { req, _ -> if (req.method == "POST") response(session)
+                else if (req.url.endsWith("/auth/v1/user")) response(user)
+                else { clock = badClock; response(array()) } }
+            reject(a.loginForOrganization("ahmed", "abc123", org), A.Failure.EXPIRED)
+            check(calls == 3)
+        }
+    }
+    test("organization sign-in cancellation never publishes a late result") {
+        for (cancelAt in listOf(2, 3)) {
+            prepareLogin()
+            handler = { req, _ ->
+                if (calls == cancelAt) a.clear()
+                response(if (req.method == "POST") session else if (req.url.endsWith("/auth/v1/user")) user else array())
+            }
+            reject(a.loginForOrganization("ahmed", "abc123", org), A.Failure.CANCELLED)
+            check(calls == cancelAt)
+        }
+    }
+    test("organization sign-in rejects zero organization without transport") {
+        prepareLogin()
+        handler = { _, _ -> error("unexpected request") }
+        reject(a.loginForOrganization("ahmed", "abc123", UUID(0, 0)), A.Failure.INVALID_INPUT)
+        check(calls == 0)
+    }
+    test("organization sign-in remains disconnected by default") {
+        val disconnected = A(config, { 1000L })
+        val result = disconnected.loginForOrganization("ahmed", "abc123", org)
+        check(result is A.Result.Rejected && result.reason == A.Failure.TRANSPORT &&
+            result.transport == T.Failure.LINK_NOT_APPROVED)
+        check(disconnected.confirmedUser() == null)
+    }
     println("Cloud Android membership observation: $n cases passed")
 }

@@ -133,12 +133,23 @@ internal class CloudAuthAdapter(
         return finish(ticket, old.takeIf { result is Result.MembershipObserved }, result, verifiedAt)
     }
 
-    fun login(username: String, password: String): Result {
+    fun login(username: String, password: String): Result =
+        loginInternal(username, password, null)
+
+    /** Future organization sign-in entry: do not publish identity until the membership
+     * observation also succeeds under the same single-flight ticket. No UI activation.
+     */
+    fun loginForOrganization(username: String, password: String, organizationId: UUID): Result {
+        if (organizationId == UUID(0, 0)) return Result.Rejected(Failure.INVALID_INPUT)
+        return loginInternal(username, password, organizationId)
+    }
+
+    private fun loginInternal(username: String, password: String, organizationId: UUID?): Result {
         val email = CloudProvisioningPolicy.candidateEmail(username) ?: return Result.Rejected(Failure.INVALID_INPUT)
         if (password.isEmpty() || password.length > SecurityUtils.MAX_PASSWORD_LENGTH) return Result.Rejected(Failure.INVALID_INPUT)
         val body = jsonBody("email" to email, "password" to password) ?: return Result.Rejected(Failure.INVALID_INPUT)
         val ticket = begin() ?: run { body.fill(0); return Result.Rejected(Failure.BUSY) }
-        return authenticate(ticket, CloudServerConfig.AuthRoute.PASSWORD, body, email, null)
+        return authenticate(ticket, CloudServerConfig.AuthRoute.PASSWORD, body, email, null, organizationId)
     }
     fun refresh(): Result {
         val ticket = begin() ?: return Result.Rejected(Failure.BUSY)
@@ -176,7 +187,7 @@ internal class CloudAuthAdapter(
         return finish(ticket, null, result)
     }
     private fun authenticate(ticket: Ticket, route: CloudServerConfig.AuthRoute, body: ByteArray,
-                             email: String, expectedId: UUID?): Result {
+                             email: String, expectedId: UUID?, organizationId: UUID? = null): Result {
         var next: CloudSessionPreflight.Candidate? = null
         var verifiedAt: Long? = null
         val result = try {
@@ -202,7 +213,28 @@ internal class CloudAuthAdapter(
                                 val received = elapsedMs()
                                 if (!matches) Result.Rejected(Failure.IDENTITY_MISMATCH)
                                 else if (received < verifyStart || !candidate.usableAt(received)) Result.Rejected(Failure.EXPIRED)
-                                else { next = candidate; verifiedAt = received; Result.Confirmed(candidate.userId) }
+                                else if (organizationId == null) {
+                                    next = candidate; verifiedAt = received; Result.Confirmed(candidate.userId)
+                                } else if (cancelled(ticket)) Result.Rejected(Failure.CANCELLED)
+                                else when (val membership = send(requireNotNull(config.membershipRequest(
+                                    organizationId, candidate.userId, candidate.accessToken)), null)) {
+                                    is CloudAuthTransport.Result.Rejected -> rejected(membership)
+                                    is CloudAuthTransport.Result.Reply -> {
+                                        val role = try {
+                                            if (membership.status == 200)
+                                                CloudSessionPreflight.parseMembership(membership.json, organizationId, candidate.userId)
+                                            else null
+                                        } finally { membership.json.fill(0) }
+                                        val membershipAt = elapsedMs()
+                                        if (membershipAt < received || !candidate.usableAt(membershipAt))
+                                            Result.Rejected(Failure.EXPIRED)
+                                        else if (role == null) Result.Rejected(Failure.MEMBERSHIP_REJECTED)
+                                        else {
+                                            next = candidate; verifiedAt = membershipAt
+                                            Result.MembershipObserved(organizationId, candidate.userId, role)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
