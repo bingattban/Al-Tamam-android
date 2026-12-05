@@ -58,6 +58,12 @@ class CloudPilotBuild(unittest.TestCase):
         self.assertIn("ticket != generation", src)
         self.assertIn("loginForOrganization(name, secret, ORGANIZATION_ID)", src)
         self.assertIn("result.role == expectedRole", src)
+        self.assertIn("roleChoice.selectedItemPosition", src)
+        self.assertIn("CloudProvisioningPolicy.candidateEmail(name)", src)
+        self.assertIn("roleChoice.isEnabled = login.isEnabled", src)
+        self.assertIn("result.organizationId == ORGANIZATION_ID && result.role == expectedRole", src)
+        for retired_name in ('"pilotroot"', '"pilotadmin"', '"pilotsupervisor"'):
+            self.assertNotIn(retired_name, src)
         for forbidden in ("service_role", "sb_secret_", "getSharedPreferences", "AlTamamRepository",
                           "Log.", "printStackTrace", "intent.get", "HostnameVerifier", "TrustManager"):
             self.assertNotIn(forbidden, src)

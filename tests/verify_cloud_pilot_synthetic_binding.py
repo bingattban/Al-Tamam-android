@@ -161,7 +161,9 @@ class SyntheticAuthBinding(unittest.TestCase):
                     sql(schema.content.decode("utf-8"))
                 sql(pinned_fixture_seed(seed))
                 supplemental = REMAINING_ROLES.read_text().replace(
-                    "REPLACE_WITH_APPROVED_TEST_EMAIL", "manualpilot@bingattban.com")
+                    "REPLACE_WITH_APPROVED_TEST_EMAIL", "manualpilot@bingattban.com").replace(
+                    "REPLACE_WITH_APPROVED_ADMIN_EMAIL", "manualpilot1@bingattban.com").replace(
+                    "REPLACE_WITH_APPROVED_SUPERVISOR_EMAIL", "manualpilot2@bingattban.com")
                 sql("insert into auth.users(id,email,email_confirmed_at) values (gen_random_uuid(),'manualpilot@bingattban.com',now());")
                 sql(manual)
                 root_query = "select row_to_json(m)::text from public.at_memberships m where role='super_admin';"
@@ -173,12 +175,17 @@ class SyntheticAuthBinding(unittest.TestCase):
                 sql(supplemental, success=False)
                 unchanged_root_only()
                 sql("""insert into auth.users(id,email,email_confirmed_at) values
-                    (gen_random_uuid(),'pilotadmin@bingattban.com',now()),
-                    (gen_random_uuid(),'pilotsupervisor@bingattban.com',null);""")
+                    (gen_random_uuid(),'manualpilot1@bingattban.com',now()),
+                    (gen_random_uuid(),'manualpilot2@bingattban.com',null);""")
                 sql(supplemental, success=False)
                 unchanged_root_only()
-                sql("update auth.users set email_confirmed_at=now() where email='pilotsupervisor@bingattban.com';")
-                sql(supplemental.replace("manualpilot@bingattban.com", "pilotadmin@bingattban.com"), success=False)
+                sql("update auth.users set email_confirmed_at=now() where email='manualpilot2@bingattban.com';")
+                sql(supplemental.replace("manualpilot@bingattban.com", "manualpilot1@bingattban.com"), success=False)
+                sql(supplemental.replace("manualpilot1@bingattban.com", "manualpilot2@bingattban.com"), success=False)
+                sql(supplemental.replace("manualpilot1@bingattban.com", "absent1@bingattban.com"), success=False)
+                sql(supplemental.replace("manualpilot1@bingattban.com", "manualpilot1@example.com"), success=False)
+                sql(supplemental.replace("manualpilot1@bingattban.com", "REPLACE_WITH_APPROVED_ADMIN_EMAIL"), success=False)
+                sql(supplemental.replace("manualpilot2@bingattban.com", "REPLACE_WITH_APPROVED_SUPERVISOR_EMAIL"), success=False)
                 sql(supplemental.replace("1d716dd8-65d1-4f1d-a1a3-c0d2e5fc1d19", "00000000-0000-4000-8000-000000000099"), success=False)
                 sql(REMAINING_ROLES.read_text(), success=False)
                 unchanged_root_only()
@@ -193,6 +200,9 @@ class SyntheticAuthBinding(unittest.TestCase):
                 self.assertEqual(sql(root_query), original_root)
                 self.assertEqual(sql("select string_agg(role,',' order by role) from public.at_memberships;"),
                                  "admin,super_admin,supervisor")
+                self.assertEqual(sql("""select string_agg(u.email || ':' || m.role, ',' order by u.email)
+                    from public.at_memberships m join auth.users u on u.id=m.user_id;"""),
+                    "manualpilot1@bingattban.com:admin,manualpilot2@bingattban.com:supervisor,manualpilot@bingattban.com:super_admin")
                 self.assertEqual(sql("""select e.employee_code from public.at_supervisor_scope s
                     join public.at_employees e on e.organization_id=s.organization_id and e.id=s.employee_id;"""),
                                  "PILOT-ALLOW")
