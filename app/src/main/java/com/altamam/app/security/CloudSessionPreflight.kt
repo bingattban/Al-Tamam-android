@@ -42,6 +42,23 @@ internal object CloudSessionPreflight {
         identity(StrictCloudJson.parse(json), candidate.email) == candidate.userId
     } catch (_: Exception) { false }
 
+    enum class MembershipRole { SUPER_ADMIN, ADMIN, SUPERVISOR }
+
+    /** Exact, single-row observation from the RLS-protected query; not local authorization. */
+    fun parseMembership(json: ByteArray, organizationId: UUID, userId: UUID): MembershipRole? = try {
+        require(organizationId != UUID(0, 0) && userId != UUID(0, 0))
+        val row = StrictCloudJson.parseArray(json).single() as? Map<*, *> ?: error("Invalid membership")
+        require(row.keys == setOf("organization_id", "user_id", "role", "active"))
+        require(row["organization_id"] == organizationId.toString() &&
+            row["user_id"] == userId.toString() && row["active"] == true)
+        when (row["role"]) {
+            "super_admin" -> MembershipRole.SUPER_ADMIN
+            "admin" -> MembershipRole.ADMIN
+            "supervisor" -> MembershipRole.SUPERVISOR
+            else -> error("Invalid membership")
+        }
+    } catch (_: Exception) { null }
+
     private fun identity(user: Map<*, *>, email: String): UUID {
         val id = user["id"] as? String ?: error("Invalid response")
         require(uuid.matches(id) && user["email"] == email)
@@ -178,13 +195,24 @@ private class StrictCloudJson(private val text: String) {
         return map
     }
     companion object {
-        fun parse(bytes: ByteArray): Map<String, Any?> {
+        private fun parser(bytes: ByteArray): StrictCloudJson {
             require(bytes.size in 1..256 * 1024)
             val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
-            val parser = StrictCloudJson(text)
+            return StrictCloudJson(text)
+        }
+        fun parse(bytes: ByteArray): Map<String, Any?> {
+            val parser = parser(bytes)
             val result = parser.obj(0); parser.ws()
-            if (parser.i != text.length) parser.bad()
+            if (parser.i != parser.text.length) parser.bad()
+            return result
+        }
+        fun parseArray(bytes: ByteArray): List<*> {
+            require(bytes.size <= 8192)
+            val parser = parser(bytes)
+            val result = parser.value(0) as? List<*> ?: parser.bad()
+            parser.ws()
+            if (parser.i != parser.text.length) parser.bad()
             return result
         }
     }

@@ -53,6 +53,14 @@ class CloudSchemaContract(unittest.TestCase):
         administrative = preview.with_name("MigrationAdministrativeReview.kt")
         self.assertTrue(acceptance.is_file() and administrative.is_file())
         self.assertTrue(preview.is_file() and calendar.is_file() and reminder.is_file() and disposition.is_file())
+        membership_policy = app / 'java/com/altamam/app/security/CloudProvisioningPolicy.kt'
+        self.assertTrue(membership_policy.is_file())
+        # Only the reviewed, typed GET request description may name this table
+        # outside the offline migration projection. Do not exempt the whole file.
+        membership_route = (
+            'fun path(): String = "/rest/v1/at_memberships?select=organization_id,user_id,role,active" +\n'
+            '            "&organization_id=eq.$organizationId&user_id=eq.$userId&limit=2"'
+        )
         for path in app.rglob('*.kt'):
             text = path.read_text()
             if path not in (reminder, acceptance):
@@ -106,7 +114,18 @@ class CloudSchemaContract(unittest.TestCase):
                     self.assertNotIn('MigrationFieldProjection', text)
                 self.assertNotRegex(text, r'(?i)\b(?:https?://|java\.net|okhttp|java\.sql|android\.database|executeSql|rawQuery)')
             else:
-                self.assertNotIn('at_memberships', text, str(path))
+                if path == membership_policy:
+                    self.assertEqual(text.count(membership_route), 1)
+                    self.assertIn('internal class MembershipFilter(val organizationId: UUID, val userId: UUID)', text)
+                    self.assertIn('CURRENT_USER("GET", "/auth/v1/user", true)', text)
+                    self.assertIn('require(membership == null || route == AuthRoute.CURRENT_USER)', text)
+                    self.assertIn('AuthRequest(this, AuthRoute.CURRENT_USER, accessToken, MembershipFilter(organizationId, userId))', text)
+                    self.assertIn('const val DATA_SOURCE_MODE = "LOCAL_SQLITE"', text)
+                    self.assertIn('private const val PROJECT_REF = ""', text)
+                    self.assertIn('private const val PUBLISHABLE_KEY = ""', text)
+                    self.assertNotIn('at_memberships', text.replace(membership_route, '', 1), str(path))
+                else:
+                    self.assertNotIn('at_memberships', text, str(path))
                 self.assertNotIn('MigrationFieldProjection', text, str(path))
                 self.assertNotIn('MigrationCalendarPreview', text, str(path))
                 self.assertNotIn('MigrationApprovalKeyStore', text, str(path))

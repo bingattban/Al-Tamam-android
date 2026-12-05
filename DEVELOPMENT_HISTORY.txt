@@ -2276,3 +2276,7 @@ No app source, security, schema, APK signing, test inventory or publication gate
 [Cloud pilot synthetic Auth session lifecycle | 2026-12-05]
 - PR #82 exact head eee8b9850ce9b75f3112c9c61edb4e5a4e7b23de passed 7/7 (47410248963); merged f046d09466952c62295d70b2d3507213586f0188. Prior main run 47409883535 passed.
 - Add explicit synthetic staging account password login, verified session refresh and read checks, local logout and one revoked refresh denial. Ten offline regression tests and Arabic guide. No live target accessed; actual Android integration, write acceptance, leave hook and deployment remain open. No Android runtime, SQL, signing or workflow changes. CI pending.
+
+[Android cloud membership observation | 2026-12-05]
+- PR #83 exact head fd8a618a3bc32714a07628a564fb6d639a1eb0a7 passed 7/7 (47444448601); merged 8c647a4879cd1401178647a59afdefca7575a910. Prior main run 47444207315 passed.
+- Add typed fixed read-only membership route, strict one-row RLS response parsing and single-flight Android auth adapter membership observation with fresh identity, fail-closed state and ten Kotlin regression cases. Preserve all local isolation gates and existing auth routes; no INTERNET, default live opener, UI wiring, SQL or deployment changes. CI pending.
