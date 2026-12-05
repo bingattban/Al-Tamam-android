@@ -43,6 +43,10 @@ class MockAdmin:
 
 
 class SyntheticAuthProvision(unittest.TestCase):
+    def test_new_staging_target_only(self):
+        self.assertEqual(p.PROJECT_REF, 'mdsgceocupnlqawyfael')
+        self.assertEqual(p.HOST, 'mdsgceocupnlqawyfael.supabase.co')
+
     def test_create_exact_three_and_verify_inventory(self):
         service = MockAdmin()
         self.assertEqual(p.provision(KEY, PASSWORDS.__getitem__, send=service), 3)

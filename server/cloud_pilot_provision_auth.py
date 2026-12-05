@@ -16,7 +16,7 @@ import sys
 import uuid
 import warnings
 
-PROJECT_REF = 'bnrukkwolqxunaunuvfq'
+PROJECT_REF = 'mdsgceocupnlqawyfael'
 HOST = PROJECT_REF + '.supabase.co'
 NAMES = ('pilotroot', 'pilotadmin', 'pilotsupervisor')
 EMAILS = tuple(name + '@bingattban.com' for name in NAMES)

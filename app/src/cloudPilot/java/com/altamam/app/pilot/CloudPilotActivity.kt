@@ -221,13 +221,13 @@ class CloudPilotActivity : Activity() {
     }
 
     private companion object {
-        const val PROJECT_REF = "bnrukkwolqxunaunuvfq"
+        const val PROJECT_REF = "mdsgceocupnlqawyfael"
         const val HOST = "$PROJECT_REF.supabase.co"
-        val ORGANIZATION_ID: UUID = UUID.fromString("61883af5-7220-4a86-b0c7-811ad616163e")
+        val ORGANIZATION_ID: UUID = UUID.fromString("b6b6027f-2dcf-4d22-a148-3580042c2594")
         // Synthetic staging identifiers independently read from the verified fixture.
-        val ALLOWED_EMPLOYEE_ID: UUID = UUID.fromString("435fb481-b7a9-4387-8f1d-0957f8efcac1")
-        val RESTRICTED_EMPLOYEE_ID: UUID = UUID.fromString("90a86a76-54c4-4899-9be6-091db53387cf")
-        val FOREIGN_ORGANIZATION_ID: UUID = UUID.fromString("fd28ae11-73e6-45ef-987b-2f6e0b736eda")
-        val FOREIGN_EMPLOYEE_ID: UUID = UUID.fromString("2c9bed96-ca94-4219-a39d-32c4fa40cfc8")
+        val ALLOWED_EMPLOYEE_ID: UUID = UUID.fromString("1d716dd8-65d1-4f1d-a1a3-c0d2e5fc1d19")
+        val RESTRICTED_EMPLOYEE_ID: UUID = UUID.fromString("3f8203fc-d892-4898-88a9-d4cb829323fc")
+        val FOREIGN_ORGANIZATION_ID: UUID = UUID.fromString("e429d37c-7fa6-4eef-9ef7-4ce7c62b01e8")
+        val FOREIGN_EMPLOYEE_ID: UUID = UUID.fromString("c95134c9-07b1-4f9b-a263-554b7f95c763")
     }
 }
