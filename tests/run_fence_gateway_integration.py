@@ -312,6 +312,30 @@ def integration(connect):
         for statement in candidate_statements(managed_auth=True):
             conn.execute(statement)
     try:
+        # Simulate a named role introduced by hosted default ACLs and reject
+        # excess effective grants. Each mutation is isolated and rolled back.
+        for mutation, expected in (
+            ('grant usage on schema at_pilot_exec to pilot_acl_probe', 'pilot schema ACL boundary rejected'),
+            ('grant create on schema at_pilot_exec to '+LOGIN, 'pilot schema ACL boundary rejected'),
+            ('grant usage on schema at_pilot_exec to '+LOGIN+' with grant option', 'pilot schema ACL boundary rejected'),
+            ('grant execute on function at_pilot_exec.fence_normal(uuid,jsonb,text,uuid,date,bigint,text,text) to pilot_acl_probe', 'pilot wrapper ACL boundary rejected'),
+            ('grant execute on function at_pilot_exec.fence_override(uuid,jsonb,text,uuid,uuid,uuid,date,uuid,bigint,text,bigint) to '+LOGIN+' with grant option', 'pilot wrapper ACL boundary rejected'),
+        ):
+            with connect() as conn:
+                conn.execute('create role pilot_acl_probe nologin')
+                conn.execute(mutation)
+                try:
+                    conn.execute(candidate_statements(managed_auth=True)[-1])
+                except Exception as exc:
+                    check(getattr(exc,'sqlstate',None)=='42501' and expected in str(exc),
+                          'Unexpected managed ACL postflight error')
+                    conn.rollback()
+                else:
+                    conn.rollback()
+                    raise RuntimeError('Managed postflight accepted excessive ACL')
+        with connect() as conn:
+            conn.execute(candidate_statements(managed_auth=True)[-1])
+        print('PASS: managed gateway rejects excess schema and wrapper ACLs',flush=True)
         def limited():
             return connect(LOGIN)
         def scoped_settle(r,c):

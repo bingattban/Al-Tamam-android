@@ -123,7 +123,7 @@ end $guard$;
 """
 MANAGED_AUTH_POSTFLIGHT = """
 do $guard$
-declare principal text; target text;
+declare principal text; target text; wrapper regprocedure;
 begin
     foreach principal in array array['altamam_fence_gateway','altamam_fence_executor'] loop
         if pg_catalog.has_schema_privilege(principal,'auth','USAGE,CREATE') then
@@ -150,6 +150,49 @@ begin
        ) then
         raise exception 'pilot session lock privilege boundary rejected' using errcode='42501';
     end if;
+    -- Default ACLs may introduce named roles beyond the explicit revokes.
+    -- Fail closed instead of adopting an unexpectedly broad hosted baseline.
+    if not exists (
+        select 1 from pg_catalog.pg_namespace n
+        where n.nspname='at_pilot_exec'
+          and n.nspowner=current_user::regrole::oid
+          and not exists (
+              select 1 from pg_catalog.aclexplode(coalesce(n.nspacl,pg_catalog.acldefault('n',n.nspowner))) a
+              where a.grantee<>n.nspowner
+                and (a.grantee not in ('altamam_fence_gateway'::regrole::oid,
+                                      'altamam_fence_executor'::regrole::oid)
+                     or a.privilege_type<>'USAGE' or a.is_grantable)
+          )
+    ) then
+        raise exception 'pilot schema ACL boundary rejected' using errcode='42501';
+    end if;
+    foreach principal in array array['altamam_fence_gateway','altamam_fence_executor'] loop
+        if not pg_catalog.has_schema_privilege(principal,'at_pilot_exec','USAGE')
+           or pg_catalog.has_schema_privilege(principal,'at_pilot_exec','CREATE')
+           or pg_catalog.has_schema_privilege(principal,'at_pilot_exec','USAGE WITH GRANT OPTION') then
+            raise exception 'pilot schema effective privilege rejected' using errcode='42501';
+        end if;
+    end loop;
+    foreach wrapper in array array[
+        'at_pilot_exec.fence_normal(uuid,jsonb,text,uuid,date,bigint,text,text)'::regprocedure,
+        'at_pilot_exec.fence_override(uuid,jsonb,text,uuid,uuid,uuid,date,uuid,bigint,text,bigint)'::regprocedure
+    ] loop
+        if not exists (
+            select 1 from pg_catalog.pg_proc p
+            where p.oid=wrapper and p.proowner='altamam_fence_executor'::regrole::oid
+              and p.prosecdef and p.prokind='f' and p.provolatile='v'
+              and p.proconfig=array['search_path=""']::text[]
+              and not exists (
+                  select 1 from pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+                  where a.grantee<>p.proowner
+                    and (a.grantee<>'altamam_fence_gateway'::regrole::oid
+                         or a.privilege_type<>'EXECUTE' or a.is_grantable)
+              )
+        ) or not pg_catalog.has_function_privilege('altamam_fence_gateway',wrapper::oid,'EXECUTE')
+          or pg_catalog.has_function_privilege('altamam_fence_gateway',wrapper::oid,'EXECUTE WITH GRANT OPTION') then
+            raise exception 'pilot wrapper ACL boundary rejected' using errcode='42501';
+        end if;
+    end loop;
 end $guard$;
 """
 
