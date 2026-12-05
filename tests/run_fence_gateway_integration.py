@@ -292,8 +292,24 @@ def integration(connect):
     # Positive restricted execution, in a separate disposable role fixture.
     from pilot_execution_candidate import candidate_statements, cleanup_statements, LOGIN, EXECUTOR
     from cloud_pilot_plan import screen_pilot_role
+    # Negative preflight: the original exact private helper must not drift or
+    # gain another caller. All modifications below are rolled back locally.
+    for mutation in (
+        'alter function at_private.require_session_binding(uuid,uuid) stable',
+        'grant execute on function at_private.require_session_binding(uuid,uuid) to authenticated',
+    ):
+        with connect() as conn:
+            conn.execute(mutation)
+            try:
+                conn.execute(candidate_statements(managed_auth=True)[0])
+            except Exception as exc:
+                check(getattr(exc,'sqlstate',None)=='42501', 'Unexpected managed preflight error')
+                conn.rollback()
+            else:
+                conn.rollback()
+                raise RuntimeError('Managed Auth preflight accepted helper drift')
     with connect() as conn:
-        for statement in candidate_statements():
+        for statement in candidate_statements(managed_auth=True):
             conn.execute(statement)
     try:
         def limited():
@@ -345,6 +361,23 @@ def integration(connect):
         review_connection(limited,approval=approval,project_ref='x'*20)
         print('PASS: combined startup review rejects unexpected actual grant',flush=True)
         sql_denied('set role altamam_fence_executor')
+        sql_denied('select id from auth.users')
+        sql_denied('select id from auth.sessions')
+        with connect() as conn:
+            for principal in (LOGIN, EXECUTOR):
+                for relation in ('auth.users', 'auth.sessions'):
+                    row = conn.execute(
+                        "select has_schema_privilege(%s,'auth','USAGE'), "
+                        "has_table_privilege(%s,%s,'SELECT'), has_table_privilege(%s,%s,'UPDATE')",
+                        (principal, principal, relation, principal, relation)).fetchone()
+                    check(row == (False, False, False), 'Managed Auth privileges escaped boundary')
+            row = conn.execute(
+                "select prosecdef,has_function_privilege(%s,oid,'EXECUTE'),"
+                "has_function_privilege(%s,oid,'EXECUTE') from pg_proc "
+                "where oid='at_private.require_session_binding(uuid,uuid)'::regprocedure",
+                (LOGIN, EXECUTOR)).fetchone()
+            check(row == (True, False, True), 'Managed helper execution boundary mismatch')
+        print('PASS: managed Auth lock helper without direct Auth privileges',flush=True)
         sql_denied('select * from at_private.attendance_edit_tickets')
         sql_denied('select * from at_private.attendance_operation_fences')
         sql_denied('update public.at_organizations set name=name where false')
@@ -352,6 +385,11 @@ def integration(connect):
         # new restricted override; use a distinct ordinary fence fixture.
         fresh=request(root_claims,employee,present,1)
         check(fence_count(fresh)==0,'Restricted normal fixture already processed')
+        with connect() as blocker:
+            blocker.execute('select id from auth.sessions where id=%s for update', (root_claims['session_id'],))
+            scoped_rejected(fresh,root_claims)
+            check(fence_count(fresh)==0,'Auth session lock contention leaked fence')
+        print('PASS: managed Auth row lock contention fails closed',flush=True)
         check(scoped_settle(fresh,root_claims)['result']=='fenced' and fence_count(fresh)==1,
               'Restricted normal fence did not commit')
         check(scoped_settle(fresh,root_claims)['result']=='fenced' and fence_count(fresh)==1,
@@ -452,8 +490,10 @@ def integration(connect):
               'Restricted gateway modified attendance audit')
     finally:
         with connect() as conn:
-            for statement in cleanup_statements():
+            for statement in cleanup_statements(managed_auth=True):
                 conn.execute(statement)
+            row = conn.execute("select prosecdef from pg_proc where oid='at_private.require_session_binding(uuid,uuid)'::regprocedure").fetchone()
+            check(row == (False,), 'Managed Auth cleanup failed to restore original helper')
     print('PASS: restricted login normal fence, committed receipts, override replay and direct SQL denial',flush=True)
     # Valid signature is necessary but never sufficient: the database must
     # reject stale membership/session and out-of-scope requests despite metadata.
