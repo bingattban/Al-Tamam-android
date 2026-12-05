@@ -56,7 +56,10 @@ begin
     end if;
     -- Require confirmed, permanent, non-banned Auth accounts. Resolve real IDs;
     -- never synthesize Auth rows or trust a client-supplied ID/role.
-    if approved_email !~ '^[a-z]{3,}@bingattban[.]com
+    if approved_email !~ '^[a-z]{3,}@bingattban[.]com$' then
+        raise exception 'explicit approved test email required';
+    end if;
+    select id into strict root_id from auth.users where email=approved_email
         and email_confirmed_at is not null and deleted_at is null and is_anonymous is false
         and (banned_until is null or banned_until<=statement_timestamp()) for share;
     insert into public.at_memberships(organization_id,user_id,role,linked_employee_id,active)
