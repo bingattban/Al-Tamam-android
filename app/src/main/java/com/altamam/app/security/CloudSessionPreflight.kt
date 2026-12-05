@@ -59,6 +59,18 @@ internal object CloudSessionPreflight {
         }
     } catch (_: Exception) { null }
 
+    /** A strictly matched identity row or an empty RLS result. Null means malformed, never denied. */
+    fun parseEmployeeVisibility(json: ByteArray, organizationId: UUID, employeeId: UUID): Boolean? = try {
+        require(organizationId != UUID(0, 0) && employeeId != UUID(0, 0))
+        val rows = StrictCloudJson.parseArray(json)
+        if (rows.isEmpty()) false else {
+            val row = rows.single() as? Map<*, *> ?: error("Invalid employee")
+            require(row.keys == setOf("organization_id", "id"))
+            require(row["organization_id"] == organizationId.toString() && row["id"] == employeeId.toString())
+            true
+        }
+    } catch (_: Exception) { null }
+
     private fun identity(user: Map<*, *>, email: String): UUID {
         val id = user["id"] as? String ?: error("Invalid response")
         require(uuid.matches(id) && user["email"] == email)
