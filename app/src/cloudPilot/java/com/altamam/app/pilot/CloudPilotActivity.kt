@@ -38,6 +38,7 @@ class CloudPilotActivity : Activity() {
     private lateinit var refresh: Button
     private lateinit var revalidate: Button
     private lateinit var logout: Button
+    private lateinit var scope: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,6 +82,12 @@ class CloudPilotActivity : Activity() {
         login = action("تسجيل الدخول والتحقق من العضوية", ::signIn)
         refresh = action("تجديد الجلسة") { operate { it.refresh() } }
         revalidate = action("إعادة التحقق") { operate { it.revalidate() } }
+        scope = action("اختبار نطاق القراءة وعزل المؤسسات") {
+            val role = expectedRole
+            if (role != null) operate { it.verifyEmployeeScope(CloudAuthAdapter.EmployeeScopeFixture(
+                ORGANIZATION_ID, ALLOWED_EMPLOYEE_ID, RESTRICTED_EMPLOYEE_ID,
+                FOREIGN_ORGANIZATION_ID, FOREIGN_EMPLOYEE_ID, role)) }
+        }
         logout = action("تسجيل الخروج") { operate { it.logout() } }
         status = label("لم يتم الاتصال بعد")
         setContentView(ScrollView(this).apply { addView(layout) })
@@ -118,6 +125,7 @@ class CloudPilotActivity : Activity() {
         refresh.isEnabled = active
         revalidate.isEnabled = active
         logout.isEnabled = active
+        scope.isEnabled = active
         keyInput.isEnabled = login.isEnabled
         username.isEnabled = login.isEnabled
         password.isEnabled = login.isEnabled
@@ -180,6 +188,14 @@ class CloudPilotActivity : Activity() {
                             status.text = "رفض: الدور أو المؤسسة لا يطابق الاختبار."
                         }
                     }
+                    is CloudAuthAdapter.Result.EmployeeScopeObserved -> {
+                        if (result.organizationId == ORGANIZATION_ID && result.role == expectedRole) {
+                            status.text = "نجح اختبار القراءة ونطاق الدور وعزل المؤسسة الأخرى: " + result.role.name
+                        } else {
+                            discard(current)
+                            status.text = "رفض: نتيجة اختبار النطاق غير مطابقة."
+                        }
+                    }
                     CloudAuthAdapter.Result.RemoteLogoutAccepted -> {
                         discard(current)
                         status.text = "نجح تسجيل الخروج من الجلسة الحالية."
@@ -208,5 +224,10 @@ class CloudPilotActivity : Activity() {
         const val PROJECT_REF = "bnrukkwolqxunaunuvfq"
         const val HOST = "$PROJECT_REF.supabase.co"
         val ORGANIZATION_ID: UUID = UUID.fromString("61883af5-7220-4a86-b0c7-811ad616163e")
+        // Synthetic staging identifiers independently read from the verified fixture.
+        val ALLOWED_EMPLOYEE_ID: UUID = UUID.fromString("435fb481-b7a9-4387-8f1d-0957f8efcac1")
+        val RESTRICTED_EMPLOYEE_ID: UUID = UUID.fromString("90a86a76-54c4-4899-9be6-091db53387cf")
+        val FOREIGN_ORGANIZATION_ID: UUID = UUID.fromString("fd28ae11-73e6-45ef-987b-2f6e0b736eda")
+        val FOREIGN_EMPLOYEE_ID: UUID = UUID.fromString("2c9bed96-ca94-4219-a39d-32c4fa40cfc8")
     }
 }
