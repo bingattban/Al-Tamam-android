@@ -20,16 +20,21 @@ internal class CloudAuthAdapter(
         data object RemoteLogoutAccepted : Result
         data class Rejected(val reason: Failure, val transport: CloudAuthTransport.Failure? = null, val status: Int? = null) : Result
     }
-    private class Ticket(val previous: CloudSessionPreflight.Candidate?, val verifiedAt: Long?) { var cancelled = false }
+    private class Ticket(val previous: CloudSessionPreflight.Candidate?, val verifiedAt: Long?,
+                         val organizationId: UUID?) { var cancelled = false }
+    private var activeOrganizationId: UUID? = null
     private var activeVerifiedAt: Long? = null
     private var active: CloudSessionPreflight.Candidate? = null
     private var pending: Ticket? = null
 
     @Synchronized private fun begin(): Ticket? {
         if (pending != null) return null
-        return Ticket(active, activeVerifiedAt).also { pending = it; active = null; activeVerifiedAt = null }
+        return Ticket(active, activeVerifiedAt, activeOrganizationId).also {
+            pending = it; active = null; activeVerifiedAt = null; activeOrganizationId = null
+        }
     }
-    @Synchronized private fun finish(ticket: Ticket, next: CloudSessionPreflight.Candidate?, result: Result, verifiedAt: Long? = null): Result {
+    @Synchronized private fun finish(ticket: Ticket, next: CloudSessionPreflight.Candidate?, result: Result,
+                                     verifiedAt: Long? = null, organizationId: UUID? = ticket.organizationId): Result {
         check(pending === ticket)
         pending = null
         if (ticket.cancelled) return Result.Rejected(Failure.CANCELLED)
@@ -37,6 +42,7 @@ internal class CloudAuthAdapter(
             val now = elapsedMs()
             if (verifiedAt == null || now < verifiedAt || !next.usableAt(now)) return Result.Rejected(Failure.EXPIRED)
             activeVerifiedAt = now
+            activeOrganizationId = organizationId
         }
         active = next
         return result
@@ -44,7 +50,7 @@ internal class CloudAuthAdapter(
     @Synchronized private fun cancelled(ticket: Ticket): Boolean = pending !== ticket || ticket.cancelled
 
     /** Immediately invalidate local state, including any in-flight reply. No remote revocation claim. */
-    @Synchronized fun clear() { active = null; activeVerifiedAt = null; pending?.cancelled = true }
+    @Synchronized fun clear() { active = null; activeVerifiedAt = null; activeOrganizationId = null; pending?.cancelled = true }
     /** Cached identity for diagnostics only. Never use it to authorize a cloud operation. */
     @Synchronized fun confirmedUser(): UUID? {
         val now = elapsedMs()
@@ -54,11 +60,12 @@ internal class CloudAuthAdapter(
     }
 
     /** Fresh identity check before future gateway use. No refresh, retries or token exposure.
-     * A successful /user response proves identity only; the gateway must still validate
-     * live session, membership and operation permissions within the server transaction.
+     * For organization sign-in, also re-observe the same membership under this ticket.
+     * The gateway must still validate live session and operation permissions server-side.
      */
     fun revalidate(): Result {
         val ticket = begin() ?: return Result.Rejected(Failure.BUSY)
+        ticket.organizationId?.let { return readMembershipInternal(ticket, it) }
         val old = ticket.previous ?: return finish(ticket, null, Result.Rejected(Failure.NO_SESSION))
         val start = elapsedMs()
         if (ticket.verifiedAt == null || start < ticket.verifiedAt || !old.usableAt(start)) {
@@ -90,6 +97,12 @@ internal class CloudAuthAdapter(
     fun readMembership(organizationId: UUID): Result {
         if (organizationId == UUID(0, 0)) return Result.Rejected(Failure.INVALID_INPUT)
         val ticket = begin() ?: return Result.Rejected(Failure.BUSY)
+        if (ticket.organizationId != null && ticket.organizationId != organizationId)
+            return finish(ticket, null, Result.Rejected(Failure.MEMBERSHIP_REJECTED))
+        return readMembershipInternal(ticket, organizationId)
+    }
+
+    private fun readMembershipInternal(ticket: Ticket, organizationId: UUID): Result {
         val old = ticket.previous ?: return finish(ticket, null, Result.Rejected(Failure.NO_SESSION))
         val start = elapsedMs()
         if (ticket.verifiedAt == null || start < ticket.verifiedAt || !old.usableAt(start)) {
@@ -151,13 +164,16 @@ internal class CloudAuthAdapter(
         val ticket = begin() ?: run { body.fill(0); return Result.Rejected(Failure.BUSY) }
         return authenticate(ticket, CloudServerConfig.AuthRoute.PASSWORD, body, email, null, organizationId)
     }
+    /** Renew the same identity and, for an organization sign-in, the same membership.
+     * No intermediate session or old-role fallback; a failed rotation discards local state.
+     */
     fun refresh(): Result {
         val ticket = begin() ?: return Result.Rejected(Failure.BUSY)
         val old = ticket.previous ?: return finish(ticket, null, Result.Rejected(Failure.NO_SESSION))
         if (ticket.verifiedAt == null || elapsedMs() < ticket.verifiedAt) return finish(ticket, null, Result.Rejected(Failure.EXPIRED))
         val body = jsonBody("refresh_token" to old.refreshToken)
             ?: return finish(ticket, null, Result.Rejected(Failure.INVALID_INPUT))
-        return authenticate(ticket, CloudServerConfig.AuthRoute.REFRESH, body, old.email, old.userId)
+        return authenticate(ticket, CloudServerConfig.AuthRoute.REFRESH, body, old.email, old.userId, ticket.organizationId)
     }
     /** Local invalidation always precedes network I/O. A failed request does not restore the session.
      * An accepted logout revokes refresh capability for this session, not every issued access token.
@@ -242,7 +258,7 @@ internal class CloudAuthAdapter(
             }
         } catch (_: Exception) { Result.Rejected(Failure.INVALID_RESPONSE) }
         finally { body.fill(0) }
-        return finish(ticket, next, result, verifiedAt)
+        return finish(ticket, next, result, verifiedAt, organizationId)
     }
     private fun rejected(reply: CloudAuthTransport.Result.Rejected) = Result.Rejected(Failure.TRANSPORT, reply.reason, reply.status)
 
