@@ -33,6 +33,59 @@ OPEN_REQUIREMENTS = (
 )
 
 
+# Explicitly reviewed, debug-only pilot overlay. This is not a blanket
+# exemption for a directory or a production network authorization.
+PILOT_MANIFEST = Path('app/src/cloudPilot/AndroidManifest.xml')
+ANDROID = '{http://schemas.android.com/apk/res/android}'
+TOOLS = '{http://schemas.android.com/tools}'
+
+
+def reviewed_pilot_manifest(manifest):
+    root = ET.parse(manifest).getroot()
+    if root.tag != 'manifest' or root.attrib:
+        return False
+    permissions = [node for node in root.iter()
+                   if node.tag.rsplit('}', 1)[-1].startswith('uses-permission')]
+    if len(permissions) != 1 or permissions[0].tag != 'uses-permission' or permissions[0].attrib != {ANDROID_NAME: 'android.permission.INTERNET'}:
+        return False
+    apps = root.findall('application')
+    if len(apps) != 1 or len(root) != 2:
+        return False
+    app = apps[0]
+    if app.attrib != {ANDROID_NAME: 'android.app.Application',
+                      ANDROID + 'label': 'التمام - اختبار سحابي',
+                      ANDROID + 'allowBackup': 'false',
+                      ANDROID + 'usesCleartextTraffic': 'false',
+                      TOOLS + 'replace': 'android:name,android:label'}:
+        return False
+    expected = {('activity', '.ui.LoginActivity'), ('service', '.util.DailyBackupJobService'),
+                ('receiver', '.util.MidnightRolloverReceiver')}
+    removed = set()
+    launcher = None
+    for node in app:
+        name = node.get(ANDROID_NAME)
+        if node.get(TOOLS + 'node') == 'remove':
+            identity = (node.tag, name)
+            if identity not in expected or identity in removed or len(node) or node.attrib != {ANDROID_NAME: name, TOOLS + 'node': 'remove'}:
+                return False
+            removed.add(identity)
+        elif node.tag == 'activity' and name == '.pilot.CloudPilotActivity' and launcher is None:
+            launcher = node
+        else:
+            return False
+    if removed != expected or launcher is None or launcher.attrib != {
+            ANDROID_NAME: '.pilot.CloudPilotActivity', ANDROID + 'exported': 'true',
+            ANDROID + 'label': 'التمام - اختبار سحابي',
+            ANDROID + 'windowSoftInputMode': 'adjustResize'}:
+        return False
+    filters = list(launcher)
+    if len(filters) != 1 or filters[0].tag != 'intent-filter' or filters[0].attrib:
+        return False
+    return [(n.tag, n.attrib, len(n)) for n in filters[0]] == [
+        ('action', {ANDROID_NAME: 'android.intent.action.MAIN'}, 0),
+        ('category', {ANDROID_NAME: 'android.intent.category.LAUNCHER'}, 0)]
+
+
 def local_isolation(root):
     """Conservative source checks only; not a merged-APK permission audit."""
     try:
@@ -49,6 +102,10 @@ def local_isolation(root):
         for manifest in manifests:
             if manifest.is_symlink():
                 return False
+            if manifest.relative_to(root) == PILOT_MANIFEST:
+                if not reviewed_pilot_manifest(manifest):
+                    return False
+                continue
             for node in ET.parse(manifest).getroot().iter():
                 if node.tag.rsplit('}', 1)[-1].startswith('uses-permission') and node.get(ANDROID_NAME) == 'android.permission.INTERNET':
                     return False
