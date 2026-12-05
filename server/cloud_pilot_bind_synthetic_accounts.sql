@@ -1,4 +1,6 @@
--- Synthetic staging fixture only. Never run against production or an unrelated project.
+-- Replacement staging fixture only: mdsgceocupnlqawyfael.supabase.co.
+-- Independently verify the dashboard host. Exact fixture IDs are a second guard,
+-- not proof of host identity. Never run against production or an unrelated project.
 -- First create the three test accounts using the official Supabase Auth dashboard.
 -- No writes to auth.users/auth.sessions, no passwords, no privileges or schema changes.
 begin;
@@ -37,6 +39,17 @@ begin
         where organization_id=primary_org and employee_code='PILOT-SUP';
     select id into strict allowed_employee from public.at_employees
         where organization_id=primary_org and employee_code='PILOT-ALLOW';
+    -- Exact replacement staging UUIDs independently read after the approved seed.
+    if primary_org <> 'b6b6027f-2dcf-4d22-a148-3580042c2594'::uuid
+       or foreign_org <> 'e429d37c-7fa6-4eef-9ef7-4ce7c62b01e8'::uuid
+       or supervisor_employee <> 'c819ef6c-3d26-4ceb-9a40-5d1c3cb1611f'::uuid
+       or allowed_employee <> '1d716dd8-65d1-4f1d-a1a3-c0d2e5fc1d19'::uuid
+       or not exists(select 1 from public.at_employees where organization_id=primary_org
+           and employee_code='PILOT-DENY' and id='3f8203fc-d892-4898-88a9-d4cb829323fc'::uuid)
+       or not exists(select 1 from public.at_employees where organization_id=foreign_org
+           and employee_code='PILOT-FOREIGN' and id='c95134c9-07b1-4f9b-a263-554b7f95c763'::uuid) then
+        raise exception 'replacement staging binding identity mismatch' using errcode='42501';
+    end if;
     -- Require confirmed, permanent, non-banned Auth accounts. Resolve real IDs;
     -- never synthesize Auth rows or trust a client-supplied ID/role.
     select id into strict root_id from auth.users where email='pilotroot@bingattban.com'
