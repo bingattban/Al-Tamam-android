@@ -1,0 +1,212 @@
+package com.altamam.app.pilot
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.SystemClock
+import android.text.InputType
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.altamam.app.security.CloudAuthAdapter
+import com.altamam.app.security.CloudAuthTransport
+import com.altamam.app.security.CloudServerConfig
+import com.altamam.app.security.CloudSessionPreflight
+import java.net.Proxy
+import java.util.UUID
+import java.util.concurrent.Executors
+import javax.net.ssl.HttpsURLConnection
+
+/** Manual synthetic-account acceptance only. No local repository or production entry point. */
+class CloudPilotActivity : Activity() {
+    private val worker = Executors.newSingleThreadExecutor()
+    private var adapter: CloudAuthAdapter? = null
+    private var expectedRole: CloudSessionPreflight.MembershipRole? = null
+    private var generation = 0
+    private var busy = false
+    private var foreground = false
+    private lateinit var keyInput: EditText
+    private lateinit var username: EditText
+    private lateinit var password: EditText
+    private lateinit var status: TextView
+    private lateinit var login: Button
+    private lateinit var refresh: Button
+    private lateinit var revalidate: Button
+    private lateinit var logout: Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (packageName != "com.altamam.app.acceptance" ||
+            checkSelfPermission(Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED) {
+            finish()
+            return
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(24, 24, 24, 24)
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            isSaveEnabled = false
+        }
+        fun label(value: String) = TextView(this).apply {
+            text = value
+            textSize = 16f
+            layout.addView(this)
+        }
+        fun input(hintText: String, secret: Boolean = false) = EditText(this).apply {
+            hint = hintText
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or
+                if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            layout.addView(this)
+        }
+        fun action(caption: String, handler: () -> Unit) = Button(this).apply {
+            text = caption
+            setOnClickListener { handler() }
+            layout.addView(this)
+        }
+        label("اختبار اتصال التمام - Al-Tamamtest")
+        label("للحسابات المصطنعة فقط. لا توجد مزامنة أو كتابة بيانات.")
+        keyInput = input("Publishable Key")
+        username = input("اسم المستخدم التجريبي")
+        password = input("كلمة المرور", true)
+        login = action("تسجيل الدخول والتحقق من العضوية", ::signIn)
+        refresh = action("تجديد الجلسة") { operate { it.refresh() } }
+        revalidate = action("إعادة التحقق") { operate { it.revalidate() } }
+        logout = action("تسجيل الخروج") { operate { it.logout() } }
+        status = label("لم يتم الاتصال بعد")
+        setContentView(ScrollView(this).apply { addView(layout) })
+        updateButtons()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        foreground = true
+        if (::login.isInitialized) updateButtons()
+    }
+
+    override fun onStop() {
+        foreground = false
+        generation++
+        adapter?.clear()
+        adapter = null
+        expectedRole = null
+        if (::password.isInitialized) {
+            password.text.clear()
+            status.text = "أزيلت الجلسة المحلية عند مغادرة الشاشة؛ لا يعني ذلك إلغاء الجلسة على السيرفر."
+            updateButtons()
+        }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun updateButtons() {
+        login.isEnabled = foreground && !busy && adapter == null
+        val active = foreground && !busy && adapter != null
+        refresh.isEnabled = active
+        revalidate.isEnabled = active
+        logout.isEnabled = active
+        keyInput.isEnabled = login.isEnabled
+        username.isEnabled = login.isEnabled
+        password.isEnabled = login.isEnabled
+    }
+
+    private fun signIn() {
+        if (!foreground || busy || adapter != null) return
+        val name = username.text.toString().trim()
+        val role = when (name) {
+            "pilotroot" -> CloudSessionPreflight.MembershipRole.SUPER_ADMIN
+            "pilotadmin" -> CloudSessionPreflight.MembershipRole.ADMIN
+            "pilotsupervisor" -> CloudSessionPreflight.MembershipRole.SUPERVISOR
+            else -> null
+        }
+        val config = CloudServerConfig.validate(PROJECT_REF, keyInput.text.toString().trim())
+        val secret = password.text.toString()
+        password.text.clear()
+        if (role == null || config == null || secret.isEmpty() || secret.length > 1024) {
+            status.text = "تحقق من الحساب التجريبي والمفتاح وكلمة المرور."
+            return
+        }
+        val transport = CloudAuthTransport { url ->
+            require(url.protocol == "https" && url.host == HOST && url.port == -1 &&
+                url.userInfo == null && url.ref == null)
+            url.openConnection(Proxy.NO_PROXY) as HttpsURLConnection
+        }
+        val candidate = CloudAuthAdapter(config, SystemClock::elapsedRealtime, transport::execute)
+        adapter = candidate
+        expectedRole = role
+        submit(candidate) { it.loginForOrganization(name, secret, ORGANIZATION_ID) }
+    }
+
+    private fun operate(action: (CloudAuthAdapter) -> CloudAuthAdapter.Result) {
+        if (!foreground || busy) return
+        val current = adapter ?: return
+        submit(current, action)
+    }
+
+    private fun submit(current: CloudAuthAdapter, action: (CloudAuthAdapter) -> CloudAuthAdapter.Result) {
+        busy = true
+        status.text = "جارٍ التحقق عبر HTTPS..."
+        updateButtons()
+        val ticket = generation
+        worker.execute {
+            val result = try { action(current) }
+                catch (_: Exception) { CloudAuthAdapter.Result.Rejected(CloudAuthAdapter.Failure.INVALID_RESPONSE) }
+            runOnUiThread {
+                busy = false
+                if (ticket != generation || !foreground || isDestroyed || adapter !== current) {
+                    current.clear()
+                    if (!isDestroyed && ::login.isInitialized) updateButtons()
+                    return@runOnUiThread
+                }
+                when (result) {
+                    is CloudAuthAdapter.Result.MembershipObserved -> {
+                        if (result.organizationId == ORGANIZATION_ID && result.role == expectedRole) {
+                            status.text = "نجح التحقق من العضوية والدور: " + result.role.name
+                        } else {
+                            discard(current)
+                            status.text = "رفض: الدور أو المؤسسة لا يطابق الاختبار."
+                        }
+                    }
+                    CloudAuthAdapter.Result.RemoteLogoutAccepted -> {
+                        discard(current)
+                        status.text = "نجح تسجيل الخروج من الجلسة الحالية."
+                    }
+                    is CloudAuthAdapter.Result.Rejected -> {
+                        discard(current)
+                        status.text = "رفض الاتصال أو الجلسة: " + result.reason.name
+                    }
+                    is CloudAuthAdapter.Result.Confirmed -> {
+                        discard(current)
+                        status.text = "رفض: لم يتم التحقق من العضوية."
+                    }
+                }
+                updateButtons()
+            }
+        }
+    }
+
+    private fun discard(current: CloudAuthAdapter) {
+        current.clear()
+        adapter = null
+        expectedRole = null
+    }
+
+    private companion object {
+        const val PROJECT_REF = "bnrukkwolqxunaunuvfq"
+        const val HOST = "$PROJECT_REF.supabase.co"
+        val ORGANIZATION_ID: UUID = UUID.fromString("61883af5-7220-4a86-b0c7-811ad616163e")
+    }
+}
