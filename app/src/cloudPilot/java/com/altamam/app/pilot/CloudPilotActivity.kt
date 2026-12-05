@@ -8,6 +8,8 @@ import android.os.SystemClock
 import android.text.InputType
 import android.view.View
 import android.view.WindowManager
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -15,6 +17,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.altamam.app.security.CloudAuthAdapter
 import com.altamam.app.security.CloudAuthTransport
+import com.altamam.app.security.CloudProvisioningPolicy
 import com.altamam.app.security.CloudServerConfig
 import com.altamam.app.security.CloudSessionPreflight
 import java.net.Proxy
@@ -33,6 +36,7 @@ class CloudPilotActivity : Activity() {
     private lateinit var keyInput: EditText
     private lateinit var username: EditText
     private lateinit var password: EditText
+    private lateinit var roleChoice: Spinner
     private lateinit var status: TextView
     private lateinit var login: Button
     private lateinit var refresh: Button
@@ -78,6 +82,13 @@ class CloudPilotActivity : Activity() {
         label("للحسابات المصطنعة فقط. لا توجد مزامنة أو كتابة بيانات.")
         keyInput = input("Publishable Key")
         username = input("اسم المستخدم التجريبي")
+        label("الدور المتوقع للاختبار (لا يمنح صلاحية)")
+        roleChoice = Spinner(this).apply {
+            adapter = ArrayAdapter(this@CloudPilotActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("اختر الدور المتوقع", "الإدارة العامة", "الإدارة", "مشرف"))
+            isSaveEnabled = false
+            layout.addView(this)
+        }
         password = input("كلمة المرور", true)
         login = action("تسجيل الدخول والتحقق من العضوية", ::signIn)
         refresh = action("تجديد الجلسة") { operate { it.refresh() } }
@@ -129,22 +140,24 @@ class CloudPilotActivity : Activity() {
         keyInput.isEnabled = login.isEnabled
         username.isEnabled = login.isEnabled
         password.isEnabled = login.isEnabled
+        roleChoice.isEnabled = login.isEnabled
     }
 
     private fun signIn() {
         if (!foreground || busy || adapter != null) return
         val name = username.text.toString().trim()
-        val role = when (name) {
-            "pilotroot" -> CloudSessionPreflight.MembershipRole.SUPER_ADMIN
-            "pilotadmin" -> CloudSessionPreflight.MembershipRole.ADMIN
-            "pilotsupervisor" -> CloudSessionPreflight.MembershipRole.SUPERVISOR
+        val role = when (roleChoice.selectedItemPosition) {
+            1 -> CloudSessionPreflight.MembershipRole.SUPER_ADMIN
+            2 -> CloudSessionPreflight.MembershipRole.ADMIN
+            3 -> CloudSessionPreflight.MembershipRole.SUPERVISOR
             else -> null
         }
         val config = CloudServerConfig.validate(PROJECT_REF, keyInput.text.toString().trim())
         val secret = password.text.toString()
         password.text.clear()
-        if (role == null || config == null || secret.isEmpty() || secret.length > 1024) {
-            status.text = "تحقق من الحساب التجريبي والمفتاح وكلمة المرور."
+        if (role == null || CloudProvisioningPolicy.candidateEmail(name) == null ||
+            config == null || secret.isEmpty() || secret.length > 1024) {
+            status.text = "تحقق من الحساب التجريبي والدور المتوقع والمفتاح وكلمة المرور."
             return
         }
         val transport = CloudAuthTransport { url ->
