@@ -3,7 +3,7 @@
   "historical_source": "de7dc1f3c775d4c0a0586a0c22b40538d4ed20c3",
   "candidate_source": "18eff56ab739af427df8d6d9daf85ac75a7ca6b5",
   "historical_manifest_blob": "c2a38fcff874a60832d942b4349d64fd77ba0db7",
-  "scope": "Explicit Phase 132 integration candidate. Historical hashes are retained; these exact replacements require all runtime gates and do not authorize release or deployment.",
+  "scope": "Explicit Phase 132 integration candidate. Historical hashes are retained; these exact replacements require all runtime gates and do not authorize release or deployment. PR #84 follow-up: the protected cloud schema test alone transitions from 46c108eba7a50c690a1ca2af8bbd8815e6f5871b to 7ec3a9079ee69d75899588524252a8b282792746 (fixed typed read-only membership GET contract); the original Phase 132 source identifiers remain historical. All runtime gates remain mandatory.",
   "changes": {
     "server/schema_access_gate.sql": {
       "previous": "1d5e051554b5d8ec18d51f4017e87d0acfbd49cc",
@@ -142,7 +142,7 @@
     },
     "tests/verify_cloud_schema.py": {
       "previous": "5b989caa3bb6c5a59b9e5d8ea23c91f3631858b4",
-      "current": "46c108eba7a50c690a1ca2af8bbd8815e6f5871b",
+      "current": "7ec3a9079ee69d75899588524252a8b282792746",
       "scope": "cloud-schema-and-gateway-contracts"
     },
     "tests/verify_device_completion.py": {
