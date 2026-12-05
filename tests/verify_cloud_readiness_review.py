@@ -56,6 +56,34 @@ class CloudReadinessReviewTests(unittest.TestCase):
         variant.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission-sdk-23 android:name="android.permission.INTERNET"/></manifest>')
         self.assertFalse(readiness.review(self.root)['local_source_isolation_passed'])
 
+    def test_pilot_manifest_exact_contract_and_tampering(self):
+        path = self.root / readiness.PILOT_MANIFEST
+        original = path.read_text()
+        self.assertTrue(readiness.reviewed_pilot_manifest(path))
+        for before, after in (
+            ('android.permission.INTERNET', 'android.permission.CAMERA'),
+            ('android:usesCleartextTraffic="false"', 'android:usesCleartextTraffic="true"'),
+            ('android:allowBackup="false"', 'android:allowBackup="true"'),
+            ('android.app.Application', '.AlTamamApp'),
+            ('.pilot.CloudPilotActivity', '.ui.LoginActivity'),
+            ('tools:node="remove"', 'tools:node="merge"'),
+            ('</application>', '<activity android:name=".Other" android:exported="true" /></application>'),
+            ('</manifest>', '<uses-permission android:name="android.permission.CAMERA" /></manifest>'),
+        ):
+            with self.subTest(before=before):
+                path.write_text(original.replace(before, after, 1))
+                self.assertFalse(readiness.local_isolation(self.root))
+        path.write_text(original)
+        self.assertTrue(readiness.local_isolation(self.root))
+        self.assertFalse(readiness.review(self.root)['deployment_authorized'])
+
+    def test_pilot_permission_does_not_authorize_other_variant(self):
+        source = self.root / readiness.PILOT_MANIFEST
+        path = self.root / 'app/src/release/AndroidManifest.xml'
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(source.read_bytes())
+        self.assertFalse(readiness.local_isolation(self.root))
+
     def test_missing_or_malformed_manifest_blocks(self):
         path = self.root / 'app/src/main/AndroidManifest.xml'
         path.write_text('<bad')
