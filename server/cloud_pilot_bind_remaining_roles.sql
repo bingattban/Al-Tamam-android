@@ -2,14 +2,16 @@
 -- Independently verify the dashboard host. Exact fixture IDs are a second guard,
 -- not proof of host identity. Never run against production or an unrelated project.
 -- Preserve the owner-approved manual test root; add exactly the two remaining pilot roles.
--- Create pilotadmin and pilotsupervisor in the official Auth dashboard first.
--- Replace the root email placeholder only in a private administrative session.
+-- Create the two owner-approved test accounts in the official Auth dashboard first.
+-- Replace all three email placeholders only in a private administrative session.
 -- No writes to auth.users/auth.sessions, no passwords, no privileges or schema changes.
 begin;
 set transaction isolation level serializable;
 set local lock_timeout = '5s';
 set local statement_timeout = '30s';
 set local altamam.pilot_root_email = 'REPLACE_WITH_APPROVED_TEST_EMAIL';
+set local altamam.pilot_admin_email = 'REPLACE_WITH_APPROVED_ADMIN_EMAIL';
+set local altamam.pilot_supervisor_email = 'REPLACE_WITH_APPROVED_SUPERVISOR_EMAIL';
 lock table public.at_organizations, public.at_shifts, public.at_employees,
     public.at_memberships, public.at_supervisor_scope, public.at_attendance,
     public.at_leave_permission_grants in share row exclusive mode;
@@ -18,6 +20,8 @@ declare
     primary_org uuid; foreign_org uuid; supervisor_employee uuid; allowed_employee uuid;
     root_id uuid; admin_id uuid; supervisor_id uuid;
     approved_email text := current_setting('altamam.pilot_root_email');
+    approved_admin_email text := current_setting('altamam.pilot_admin_email');
+    approved_supervisor_email text := current_setting('altamam.pilot_supervisor_email');
 begin
     if (select count(*) from public.at_organizations) <> 2
        or (select count(*) from public.at_shifts) <> 2
@@ -59,16 +63,20 @@ begin
     end if;
     -- Require confirmed, permanent, non-banned Auth accounts. Resolve real IDs;
     -- never synthesize Auth rows or trust a client-supplied ID/role.
-    if approved_email !~ '^[a-z]{3,}@bingattban[.]com$' then
-        raise exception 'explicit approved test root email required';
+    if approved_email !~ '^[a-z]{3,}[a-z0-9]*@bingattban[.]com$'
+       or approved_admin_email !~ '^[a-z]{3,}[a-z0-9]*@bingattban[.]com$'
+       or approved_supervisor_email !~ '^[a-z]{3,}[a-z0-9]*@bingattban[.]com$'
+       or approved_email in (approved_admin_email,approved_supervisor_email)
+       or approved_admin_email=approved_supervisor_email then
+        raise exception 'three distinct explicit approved test emails required';
     end if;
     select id into strict root_id from auth.users where email=approved_email
         and email_confirmed_at is not null and deleted_at is null and is_anonymous is false
         and (banned_until is null or banned_until<=statement_timestamp()) for share;
-    select id into strict admin_id from auth.users where email='pilotadmin@bingattban.com'
+    select id into strict admin_id from auth.users where email=approved_admin_email
         and email_confirmed_at is not null and deleted_at is null and is_anonymous is false
         and (banned_until is null or banned_until<=statement_timestamp()) for share;
-    select id into strict supervisor_id from auth.users where email='pilotsupervisor@bingattban.com'
+    select id into strict supervisor_id from auth.users where email=approved_supervisor_email
         and email_confirmed_at is not null and deleted_at is null and is_anonymous is false
         and (banned_until is null or banned_until<=statement_timestamp()) for share;
     if root_id=admin_id or root_id=supervisor_id or admin_id=supervisor_id then
