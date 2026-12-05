@@ -197,6 +197,47 @@ end $guard$;
 """
 
 
+# A hosted administrator is not a superuser. Create the wrappers as their
+# eventual owner rather than relying on superuser-only ownership transfer.
+# The temporary CREATE and SET privileges must never survive the transaction.
+MANAGED_CREATOR_PREFLIGHT = """
+do $guard$
+begin
+    if session_user<>current_user then
+        raise exception 'direct managed creator session required' using errcode='42501';
+    end if;
+    if not (select rolsuper from pg_catalog.pg_roles where rolname=current_user)
+       and (current_setting('server_version_num')::int<160000
+            or coalesce(current_setting('createrole_self_grant',true),'unsupported')<>''
+            or not (select rolcreaterole from pg_catalog.pg_roles where rolname=current_user)) then
+        raise exception 'managed creator role settings rejected' using errcode='42501';
+    end if;
+end $guard$;
+"""
+MANAGED_CREATOR_ENABLE = """
+do $guard$
+begin
+    if not (select rolsuper from pg_catalog.pg_roles where rolname=current_user) then
+        execute format('grant altamam_fence_executor to %I with set true, inherit false granted by current_user',current_user);
+    end if;
+end $guard$;
+"""
+MANAGED_CREATOR_DISABLE = """
+do $guard$
+begin
+    if not (select rolsuper from pg_catalog.pg_roles where rolname=current_user) then
+        execute format('revoke altamam_fence_executor from %I granted by current_user',current_user);
+        if pg_catalog.pg_has_role(current_user,'altamam_fence_executor','SET')
+           or pg_catalog.pg_has_role(current_user,'altamam_fence_executor','USAGE')
+           or pg_catalog.pg_has_role(current_user,'altamam_fence_gateway','SET')
+           or pg_catalog.pg_has_role(current_user,'altamam_fence_gateway','USAGE') then
+            raise exception 'managed creator retains runtime privileges' using errcode='42501';
+        end if;
+    end if;
+end $guard$;
+"""
+
+
 def candidate_statements(*, managed_auth=False):
     """Reviewable SQL only. Caller controls the transaction; never applied here.
 
@@ -213,7 +254,7 @@ def candidate_statements(*, managed_auth=False):
         else f'grant usage on schema public,auth,at_private to {EXECUTOR}',
     ]
     if managed_auth:
-        statements.insert(0, MANAGED_AUTH_PREFLIGHT)
+        statements[:0] = [MANAGED_AUTH_PREFLIGHT, MANAGED_CREATOR_PREFLIGHT]
     for table in LOCK_TABLES + (() if managed_auth else AUTH_TABLES):
         # UPDATE is required by SHARE/SHARE ROW EXCLUSIVE and row-lock checks.
         # On RLS-enabled tables, restrictive WITH CHECK(false) denies updates.
@@ -237,15 +278,27 @@ def candidate_statements(*, managed_auth=False):
         statements.append(f'alter function {SESSION_LOCK} security definer')
     for function in DEPENDENCIES:
         statements.append(f'grant execute on function {function} to {EXECUTOR}')
+    if managed_auth:
+        statements += [
+            MANAGED_CREATOR_ENABLE,
+            f'grant create on schema {SCHEMA} to {EXECUTOR}',
+            f'set local role {EXECUTOR}',
+        ]
     statements += [NORMAL_DEFINITION,OVERRIDE_DEFINITION]
     for function in (NORMAL,OVERRIDE):
+        if not managed_auth:
+            statements.append(f'alter function {function} owner to {EXECUTOR}')
         statements += [
-            f'alter function {function} owner to {EXECUTOR}',
             f'revoke all on function {function} from public,anon,authenticated,service_role,supabase_auth_admin',
             f'grant execute on function {function} to {LOGIN}',
         ]
     if managed_auth:
-        statements.append(MANAGED_AUTH_POSTFLIGHT)
+        statements += [
+            'reset role',
+            f'revoke create on schema {SCHEMA} from {EXECUTOR}',
+            MANAGED_CREATOR_DISABLE,
+            MANAGED_AUTH_POSTFLIGHT,
+        ]
     return tuple(statements)
 
 
