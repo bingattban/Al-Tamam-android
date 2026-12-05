@@ -1,0 +1,141 @@
+import com.altamam.app.security.CloudAuthAdapter as A
+import com.altamam.app.security.CloudAuthTransport as T
+import com.altamam.app.security.CloudServerConfig as C
+import com.altamam.app.security.CloudSessionPreflight as S
+import java.util.UUID
+
+fun main() {
+    val config = C.validate("abcdefghijklmnopqrst", "sb_publishable_0123456789abcdef0123456789")!!
+    fun id(n: Long) = UUID(0, n)
+    val user = id(1)
+    val org = id(2)
+    val allowed = id(3)
+    val restricted = id(4)
+    val foreign = id(5)
+    val foreignEmployee = id(6)
+    val identity = """{"id":"$user","email":"pilotroot@bingattban.com","aud":"authenticated","role":"authenticated","is_anonymous":false}"""
+    val session = """{"user":$identity,"token_type":"bearer","access_token":"abc.def.ghi","refresh_token":"refresh1","expires_in":60}"""
+    fun membership(role: String) = """[{"organization_id":"$org","user_id":"$user","role":"$role","active":true}]"""
+    fun employee(o: UUID, e: UUID) = """[{"organization_id":"$o","id":"$e"}]"""
+    fun fixture(role: S.MembershipRole = S.MembershipRole.SUPERVISOR) =
+        A.EmployeeScopeFixture(org, allowed, restricted, foreign, foreignEmployee, role)
+    fun reply(value: String, status: Int = 200) = T.Result.Reply(status, value.toByteArray())
+    var clock = 1000L
+    var requests = mutableListOf<C.AuthRequest>()
+    var handler: (C.AuthRequest, ByteArray?) -> T.Result = { _, _ -> error("unexpected") }
+    val a = A(config, { clock }) { req, body -> requests += req; handler(req, body) }
+    fun roleName(role: S.MembershipRole) = when (role) {
+        S.MembershipRole.SUPER_ADMIN -> "super_admin"
+        S.MembershipRole.ADMIN -> "admin"
+        S.MembershipRole.SUPERVISOR -> "supervisor"
+    }
+    fun setup(role: S.MembershipRole = S.MembershipRole.SUPERVISOR, bound: Boolean = true) {
+        a.clear(); clock = 1000; requests.clear()
+        handler = { req, _ -> reply(if (req.method == "POST") session else if (req.url.endsWith("/auth/v1/user")) identity else membership(roleName(role))) }
+        val r = if (bound) a.loginForOrganization("pilotroot", "test123", org) else a.login("pilotroot", "test123")
+        check(if (bound) r is A.Result.MembershipObserved else r is A.Result.Confirmed)
+        requests.clear()
+    }
+    fun good(req: C.AuthRequest, role: S.MembershipRole): String = when {
+        req.url.endsWith("/auth/v1/user") -> identity
+        req.url.contains("/at_memberships?") -> membership(roleName(role))
+        req.url.contains("organization_id=eq.$org&id=eq.$allowed") -> employee(org, allowed)
+        req.url.contains("organization_id=eq.$org&id=eq.$restricted") ->
+            if (role == S.MembershipRole.SUPERVISOR) "[]" else employee(org, restricted)
+        req.url.contains("organization_id=eq.$foreign&id=eq.$foreignEmployee") -> "[]"
+        else -> error("unexpected route")
+    }
+    fun reject(result: A.Result, reason: A.Failure) {
+        check(result is A.Result.Rejected && result.reason == reason)
+        check(a.confirmedUser() == null)
+    }
+    var n = 0
+    fun test(name: String, block: () -> Unit) { block(); n++; println("PASS $name") }
+    test("typed GET and strict response distinguish empty from malformed") {
+        val r = config.employeeIdentityRequest(org, allowed, "abc.def.ghi")!!
+        check(r.method == "GET" && !r.needsBody && !r.followRedirects)
+        check(r.url == "https://abcdefghijklmnopqrst.supabase.co/rest/v1/at_employees?select=organization_id,id&organization_id=eq.$org&id=eq.$allowed&limit=2")
+        check(r.headers()["Authorization"] == "Bearer abc.def.ghi")
+        check(config.employeeIdentityRequest(org, allowed, "bad") == null)
+        check(config.employeeIdentityRequest(id(0), allowed, "abc.def.ghi") == null)
+        check(S.parseEmployeeVisibility("[]".toByteArray(), org, allowed) == false)
+        check(S.parseEmployeeVisibility(employee(org, allowed).toByteArray(), org, allowed) == true)
+        for (bad in listOf("{}", employee(foreign, allowed), employee(org, restricted),
+            employee(org, allowed).dropLast(1) + "," + employee(org, allowed).drop(1),
+            """[{"organization_id":"$org","id":"$allowed","extra":true}]""",
+            """[{"organization_id":"$org","id":"$allowed","id":"$allowed"}]""", "[] trailing")) {
+            check(S.parseEmployeeVisibility(bad.toByteArray(), org, allowed) == null)
+        }
+    }
+    test("all roles require correct allow deny and foreign row observations") {
+        for (role in S.MembershipRole.entries) {
+            setup(role)
+            val buffers = mutableListOf<ByteArray>()
+            handler = { req, body ->
+                check(body == null && req.method == "GET" && a.confirmedUser() == null)
+                check(req.headers()["Authorization"] == "Bearer abc.def.ghi")
+                check(a.refresh() == A.Result.Rejected(A.Failure.BUSY))
+                val bytes = good(req, role).toByteArray(); buffers += bytes; T.Result.Reply(200, bytes)
+            }
+            check(a.verifyEmployeeScope(fixture(role)) == A.Result.EmployeeScopeObserved(org, user, role))
+            check(requests.size == 6 && requests.last().url.contains("/at_memberships?"))
+            check(buffers.all { it.all { b -> b == 0.toByte() } } && a.confirmedUser() == user)
+        }
+    }
+    test("unexpected supervisor access or missing permitted row fails closed") {
+        for ((index, payload) in listOf(3 to "[]", 4 to employee(org, restricted), 5 to employee(foreign, foreignEmployee),
+                4 to "{}", 5 to """[{"organization_id":"$foreign","id":"$allowed"}]""")) {
+            setup()
+            handler = { req, _ -> reply(if (requests.size == index) payload else good(req, S.MembershipRole.SUPERVISOR)) }
+            reject(a.verifyEmployeeScope(fixture()), A.Failure.SCOPE_REJECTED)
+            check(requests.size == index)
+        }
+    }
+    test("admin must see restricted same-organization row") {
+        setup(S.MembershipRole.ADMIN)
+        handler = { req, _ -> reply(if (requests.size == 4) "[]" else good(req, S.MembershipRole.ADMIN)) }
+        reject(a.verifyEmployeeScope(fixture(S.MembershipRole.ADMIN)), A.Failure.SCOPE_REJECTED)
+        check(requests.size == 4)
+    }
+    test("role mismatch before and after employee observations") {
+        setup()
+        handler = { req, _ -> reply(if (requests.size == 2) membership("admin") else good(req, S.MembershipRole.SUPERVISOR)) }
+        reject(a.verifyEmployeeScope(fixture()), A.Failure.SCOPE_REJECTED)
+        check(requests.size == 2)
+        setup()
+        handler = { req, _ -> reply(if (requests.size == 6) membership("admin") else good(req, S.MembershipRole.SUPERVISOR)) }
+        reject(a.verifyEmployeeScope(fixture()), A.Failure.SCOPE_REJECTED)
+        check(requests.size == 6)
+    }
+    test("network failure, expiry and cancellation in employee read") {
+        for (index in 3..6) {
+            setup()
+            handler = { req, _ -> if (requests.size == index) T.Result.Rejected(T.Failure.NETWORK)
+                else reply(good(req, S.MembershipRole.SUPERVISOR)) }
+            reject(a.verifyEmployeeScope(fixture()), A.Failure.TRANSPORT)
+            check(requests.size == index)
+            setup()
+            handler = { req, _ -> if (requests.size == index) clock = 61000
+                reply(good(req, S.MembershipRole.SUPERVISOR)) }
+            reject(a.verifyEmployeeScope(fixture()), A.Failure.EXPIRED)
+            check(requests.size == index)
+            setup()
+            handler = { req, _ -> if (requests.size == index) a.clear()
+                reply(good(req, S.MembershipRole.SUPERVISOR)) }
+            reject(a.verifyEmployeeScope(fixture()), A.Failure.CANCELLED)
+            check(requests.size == index)
+        }
+    }
+    test("invalid fixture, unbound session and no session do not send") {
+        setup()
+        check(a.verifyEmployeeScope(A.EmployeeScopeFixture(org, allowed, allowed, foreign, foreignEmployee,
+            S.MembershipRole.SUPERVISOR)) == A.Result.Rejected(A.Failure.INVALID_INPUT))
+        check(requests.isEmpty())
+        setup(bound = false)
+        reject(a.verifyEmployeeScope(fixture()), A.Failure.MEMBERSHIP_REJECTED)
+        check(requests.isEmpty())
+        reject(a.verifyEmployeeScope(fixture()), A.Failure.NO_SESSION)
+        check(requests.isEmpty())
+    }
+    println("PASS cloud employee RLS acceptance: $n cases")
+}
