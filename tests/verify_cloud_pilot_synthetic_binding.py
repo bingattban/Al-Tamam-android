@@ -280,6 +280,27 @@ rollback;
                 self.assertEqual(sql("select count(*) from public.at_leave_permission_grants;"), "0")
                 self.assertEqual(sql("select count(*) from public.at_leave_permission_members;"), "0")
                 self.assertEqual(sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;"), actor_snapshot)
+                # Read-only gateway readiness on the bound fixture. No runtime deployment.
+                from pilot_execution_candidate import MANAGED_AUTH_PREFLIGHT, MANAGED_CREATOR_PREFLIGHT
+                gateway = (ROOT / "server/cloud_pilot_bound_gateway_preflight.sql").read_text()
+                self.assertIn(MANAGED_AUTH_PREFLIGHT.strip(), gateway)
+                self.assertIn(MANAGED_CREATOR_PREFLIGHT.strip(), gateway)
+                self.assertIn("repeatable read read only", gateway.lower())
+                self.assertTrue(gateway.strip().endswith("rollback;"))
+                self.assertNotRegex(gateway.lower(), r"(?m)^\s*(?:commit|grant|revoke|alter|drop|truncate|create|insert|update|delete)\b")
+                self.assertEqual(sql(gateway), "BOUND_GATEWAY_PREFLIGHT_PASS_ONLY|3|1|34")
+                sql(gateway.replace("c95134c9-07b1-4f9b-a263-554b7f95c763", "00000000-0000-4000-8000-000000000099"), success=False)
+                sql("insert into auth.users(id,email,email_confirmed_at) values (gen_random_uuid(),'extra@bingattban.com',now());")
+                sql(gateway, success=False)
+                sql("delete from auth.users where email='extra@bingattban.com';")
+                sql("create role altamam_fence_gateway nologin;")
+                sql(gateway, success=False)
+                sql("drop role altamam_fence_gateway;")
+                sql("alter function at_private.require_session_binding(uuid,uuid) security definer;")
+                sql(gateway, success=False)
+                sql("alter function at_private.require_session_binding(uuid,uuid) security invoker;")
+                self.assertEqual(sql(gateway), "BOUND_GATEWAY_PREFLIGHT_PASS_ONLY|3|1|34")
+                self.assertEqual(sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;"), actor_snapshot)
             finally:
                 if (data / "postmaster.pid").exists():
                     stopped = run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "30", "stop")
