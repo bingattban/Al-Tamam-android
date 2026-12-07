@@ -38,6 +38,49 @@ class CloudPilotActivity : Activity() {
     private lateinit var password: EditText
     private lateinit var roleChoice: Spinner
     private lateinit var status: TextView
+    private lateinit var checklist: TextView
+    private enum class Step(val label: String) {
+        LOGIN("الدخول والعضوية"), REFRESH("تجديد الجلسة"), REVALIDATE("إعادة التحقق بعد التجديد"),
+        SCOPE("القراءة وعزل المؤسسات بعد التجديد"), LOGOUT("الخروج المقبول من السيرفر")
+    }
+    private val passed = mutableSetOf<Step>()
+    private var checklistRole: CloudSessionPreflight.MembershipRole? = null
+
+    private fun resetChecklist(role: CloudSessionPreflight.MembershipRole? = null) {
+        passed.clear()
+        checklistRole = role
+        renderChecklist()
+    }
+
+    private fun markStep(step: Step) {
+        when (step) {
+            Step.LOGIN -> { passed.clear(); passed.add(step) }
+            Step.REFRESH -> if (Step.LOGIN in passed) {
+                passed.remove(Step.REVALIDATE)
+                passed.remove(Step.SCOPE)
+                passed.add(step)
+            }
+            Step.REVALIDATE, Step.SCOPE -> if (Step.REFRESH in passed) passed.add(step)
+            Step.LOGOUT -> if (Step.LOGIN in passed) passed.add(step)
+        }
+        renderChecklist()
+    }
+
+    private fun renderChecklist() {
+        val role = when (checklistRole) {
+            CloudSessionPreflight.MembershipRole.SUPER_ADMIN -> "الإدارة العامة"
+            CloudSessionPreflight.MembershipRole.ADMIN -> "الإدارة"
+            CloudSessionPreflight.MembershipRole.SUPERVISOR -> "المشرف"
+            null -> "لم يبدأ اختبار الدور"
+        }
+        val items = Step.entries.joinToString("\n") {
+            (if (it in passed) "✓ " else "○ ") + it.label
+        }
+        val result = if (passed.size == Step.entries.size)
+            "اكتمل اختبار القراءة والمصادقة لهذا الدور في هذه الشاشة فقط."
+        else "لم يكتمل اختبار هذا الدور. لا يعد هذا قبولاً للكتابة أو المزامنة."
+        checklist.text = "$role — ${passed.size}/${Step.entries.size}\n$items\n$result"
+    }
     private lateinit var login: Button
     private lateinit var refresh: Button
     private lateinit var revalidate: Button
@@ -91,16 +134,19 @@ class CloudPilotActivity : Activity() {
         }
         password = input("كلمة المرور", true)
         login = action("تسجيل الدخول والتحقق من العضوية", ::signIn)
-        refresh = action("تجديد الجلسة") { operate { it.refresh() } }
-        revalidate = action("إعادة التحقق") { operate { it.revalidate() } }
+        refresh = action("تجديد الجلسة") { operate(Step.REFRESH) { it.refresh() } }
+        revalidate = action("إعادة التحقق") { operate(Step.REVALIDATE) { it.revalidate() } }
         scope = action("اختبار نطاق القراءة وعزل المؤسسات") {
             val role = expectedRole
-            if (role != null) operate { it.verifyEmployeeScope(CloudAuthAdapter.EmployeeScopeFixture(
+            if (role != null) operate(Step.SCOPE) { it.verifyEmployeeScope(CloudAuthAdapter.EmployeeScopeFixture(
                 ORGANIZATION_ID, ALLOWED_EMPLOYEE_ID, RESTRICTED_EMPLOYEE_ID,
                 FOREIGN_ORGANIZATION_ID, FOREIGN_EMPLOYEE_ID, role)) }
         }
-        logout = action("تسجيل الخروج") { operate { it.logout() } }
+        logout = action("تسجيل الخروج") { operate(Step.LOGOUT) { it.logout() } }
         status = label("لم يتم الاتصال بعد")
+        label("ترتيب القبول: الدخول ← التجديد ← إعادة التحقق ← اختبار النطاق ← الخروج")
+        checklist = label("").apply { isSaveEnabled = false }
+        resetChecklist()
         setContentView(ScrollView(this).apply { addView(layout) })
         updateButtons()
     }
@@ -119,6 +165,7 @@ class CloudPilotActivity : Activity() {
         expectedRole = null
         if (::password.isInitialized) {
             password.text.clear()
+            resetChecklist()
             status.text = "أزيلت الجلسة المحلية عند مغادرة الشاشة؛ لا يعني ذلك إلغاء الجلسة على السيرفر."
             updateButtons()
         }
@@ -168,16 +215,17 @@ class CloudPilotActivity : Activity() {
         val candidate = CloudAuthAdapter(config, SystemClock::elapsedRealtime, transport::execute)
         adapter = candidate
         expectedRole = role
-        submit(candidate) { it.loginForOrganization(name, secret, ORGANIZATION_ID) }
+        resetChecklist(role)
+        submit(candidate, Step.LOGIN) { it.loginForOrganization(name, secret, ORGANIZATION_ID) }
     }
 
-    private fun operate(action: (CloudAuthAdapter) -> CloudAuthAdapter.Result) {
+    private fun operate(step: Step, action: (CloudAuthAdapter) -> CloudAuthAdapter.Result) {
         if (!foreground || busy) return
         val current = adapter ?: return
-        submit(current, action)
+        submit(current, step, action)
     }
 
-    private fun submit(current: CloudAuthAdapter, action: (CloudAuthAdapter) -> CloudAuthAdapter.Result) {
+    private fun submit(current: CloudAuthAdapter, step: Step, action: (CloudAuthAdapter) -> CloudAuthAdapter.Result) {
         busy = true
         status.text = "جارٍ التحقق عبر HTTPS..."
         updateButtons()
@@ -194,31 +242,44 @@ class CloudPilotActivity : Activity() {
                 }
                 when (result) {
                     is CloudAuthAdapter.Result.MembershipObserved -> {
-                        if (result.organizationId == ORGANIZATION_ID && result.role == expectedRole) {
-                            status.text = "نجح التحقق من العضوية والدور: " + result.role.name
+                        if (result.organizationId == ORGANIZATION_ID && result.role == expectedRole &&
+                            step in listOf(Step.LOGIN, Step.REFRESH, Step.REVALIDATE)) {
+                            markStep(step)
+                            status.text = "نجح: " + step.label
                         } else {
                             discard(current)
+                            resetChecklist()
                             status.text = "رفض: الدور أو المؤسسة لا يطابق الاختبار."
                         }
                     }
                     is CloudAuthAdapter.Result.EmployeeScopeObserved -> {
-                        if (result.organizationId == ORGANIZATION_ID && result.role == expectedRole) {
+                        if (result.organizationId == ORGANIZATION_ID && result.role == expectedRole && step == Step.SCOPE) {
+                            markStep(step)
                             status.text = "نجح اختبار القراءة ونطاق الدور وعزل المؤسسة الأخرى: " + result.role.name
                         } else {
                             discard(current)
+                            resetChecklist()
                             status.text = "رفض: نتيجة اختبار النطاق غير مطابقة."
                         }
                     }
                     CloudAuthAdapter.Result.RemoteLogoutAccepted -> {
                         discard(current)
-                        status.text = "نجح تسجيل الخروج من الجلسة الحالية."
+                        if (step == Step.LOGOUT) {
+                            markStep(Step.LOGOUT)
+                            status.text = "قبل السيرفر الخروج من الجلسة الحالية؛ لا يعني إلغاء كل رموز الوصول."
+                        } else {
+                            resetChecklist()
+                            status.text = "رفض: نتيجة غير مطابقة للعملية."
+                        }
                     }
                     is CloudAuthAdapter.Result.Rejected -> {
                         discard(current)
-                        status.text = "رفض الاتصال أو الجلسة: " + result.reason.name
+                        resetChecklist()
+                        status.text = "رفض الاتصال أو الجلسة: " + result.reason.name + "؛ تحقق من إلغاء الجلسة على السيرفر."
                     }
                     is CloudAuthAdapter.Result.Confirmed -> {
                         discard(current)
+                        resetChecklist()
                         status.text = "رفض: لم يتم التحقق من العضوية."
                     }
                 }
