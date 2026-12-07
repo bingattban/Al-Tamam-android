@@ -301,6 +301,22 @@ rollback;
                 sql("alter function at_private.require_session_binding(uuid,uuid) security invoker;")
                 self.assertEqual(sql(gateway), "BOUND_GATEWAY_PREFLIGHT_PASS_ONLY|3|1|34")
                 self.assertEqual(sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;"), actor_snapshot)
+                # Rehearse the reviewed candidate after all three roles are bound.
+                from cloud_pilot_bound_gateway_rehearsal import rehearsal_sql, PROJECT_REF
+                bound_rehearsal = rehearsal_sql(PROJECT_REF)
+                def gateway_baseline():
+                    self.assertEqual(sql(gateway), "BOUND_GATEWAY_PREFLIGHT_PASS_ONLY|3|1|34")
+                    self.assertEqual(sql("select count(*) from pg_catalog.pg_roles where rolname in ('altamam_fence_gateway','altamam_fence_executor');"), "0")
+                    self.assertEqual(sql("select to_regnamespace('at_pilot_exec') is null;"), "t")
+                    self.assertEqual(sql("select prosecdef from pg_proc where oid='at_private.require_session_binding(uuid,uuid)'::regprocedure;"), "f")
+                    self.assertEqual(sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;"), actor_snapshot)
+                self.assertEqual(sql(bound_rehearsal), "BOUND_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY|3")
+                gateway_baseline()
+                sql(bound_rehearsal.replace("c95134c9-07b1-4f9b-a263-554b7f95c763", "00000000-0000-4000-8000-000000000099"), success=False)
+                gateway_baseline()
+                # Force failure after the candidate is created; session close must roll back DDL.
+                sql(bound_rehearsal.replace("select 'BOUND_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY'", "select 1/0; select 'BOUND_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY'"), success=False)
+                gateway_baseline()
             finally:
                 if (data / "postmaster.pid").exists():
                     stopped = run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "30", "stop")
