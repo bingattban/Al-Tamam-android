@@ -15,12 +15,12 @@ internal fun isSupervisorOnLeave(db: SQLiteDatabase, employeeId: String, date: S
 
 internal fun isTransactionActorAuthorized(db: SQLiteDatabase, actor: UserAccount): Boolean {
     if (!actor.isActive || !actor.hasValidRoleShape()) return false
-    if (actor.role == com.altamam.app.model.UserRole.SUPERVISOR &&
+    if (actor.role != com.altamam.app.model.UserRole.SUPER_ADMIN &&
         isSupervisorOnLeave(db, actor.linkedEmployeeId.orEmpty(), DateUtils.todayStr())) return false
     return db.rawQuery(
         """SELECT 1 FROM users u LEFT JOIN employees e ON e.id=u.linked_employee_id
            WHERE u.id=? AND u.is_active=1 AND u.auth_version=? AND u.role=? AND
-           (u.role<>'supervisor' OR e.is_active=1) AND
+           ((u.role<>'supervisor' AND u.linked_employee_id IS NULL) OR e.is_active=1) AND
            ((u.role='super_admin' AND u.is_protected_root=1 AND u.linked_employee_id IS NULL) OR
             (u.role IN ('admin','supervisor') AND u.is_protected_root=0))""".trimIndent(),
         arrayOf(actor.id, actor.authVersion.toString(), actor.role.dbValue)
