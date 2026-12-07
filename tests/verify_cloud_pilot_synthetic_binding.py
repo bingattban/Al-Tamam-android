@@ -317,6 +317,24 @@ rollback;
                 # Force failure after the candidate is created; session close must roll back DDL.
                 sql(bound_rehearsal.replace("select 'BOUND_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY'", "select 1/0; select 'BOUND_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY'"), success=False)
                 gateway_baseline()
+                # The following installation is permitted only inside this disposable cluster.
+                from cloud_pilot_disabled_gateway_install_plan import disabled_install_plan
+                disabled = disabled_install_plan(PROJECT_REF)
+                sql(disabled.replace("select 'DISABLED_GATEWAY_INSTALL_PLAN_POSTFLIGHT_PASS'", "select 1/0; select 'DISABLED_GATEWAY_INSTALL_PLAN_POSTFLIGHT_PASS'"), success=False)
+                gateway_baseline()
+                self.assertEqual(sql(disabled), "DISABLED_GATEWAY_INSTALL_PLAN_POSTFLIGHT_PASS")
+                self.assertEqual(sql("select count(*) from pg_roles where rolname in ('altamam_fence_gateway','altamam_fence_executor') and not rolcanlogin;"), "2")
+                self.assertEqual(sql("select to_regnamespace('at_pilot_exec') is not null;"), "t")
+                self.assertEqual(sql("select count(*) from pg_authid where rolname in ('altamam_fence_gateway','altamam_fence_executor') and rolpassword is null;"), "2")
+                self.assertEqual(sql("select pg_has_role('altamam_fence_gateway','altamam_fence_executor','MEMBER');"), "f")
+                self.assertEqual(sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;"), actor_snapshot)
+                blocked_login = run("psql", "-X", "-w", "-qAt", "-h", sock, "-p", "55439",
+                                    "-U", "altamam_fence_gateway", "-d", database,
+                                    "-c", "select 1")
+                self.assertNotEqual(blocked_login.returncode, 0)
+                self.assertIn("not permitted to log in", blocked_login.stderr)
+                sql(disabled, success=False)
+                self.assertEqual(sql("select count(*) from pg_roles where rolname in ('altamam_fence_gateway','altamam_fence_executor') and not rolcanlogin;"), "2")
             finally:
                 if (data / "postmaster.pid").exists():
                     stopped = run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "30", "stop")
