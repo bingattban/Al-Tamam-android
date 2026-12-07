@@ -30,7 +30,9 @@ object PreLinkRequirementsChecks {
                 val shift = root.addShift("DEMO prelink")
                 val linked = root.addEmployee("DEMO-PL1","جندي","تجريبي اسم رباعي أول",shift.id,day,false)
                 val other = root.addEmployee("DEMO-PL2","جندي","تجريبي اسم رباعي ثان",shift.id,day,false)
-                val a = root.createUser("demoprelinkadmin",UserRole.ADMIN,"DEMO admin",null,password,password)
+                val adminEmployee = root.addEmployee("DEMO-PL3","جندي","تجريبي اسم رباعي ثالث",shift.id,day,false)
+                val a = root.createUser("demoprelinkadmin",UserRole.ADMIN,"DEMO admin",adminEmployee.id,password,password)
+                check(a.linkedEmployeeId == adminEmployee.id)
                 val s = root.createUser("demoprelinksup",UserRole.SUPERVISOR,"DEMO supervisor",linked.id,password,password)
                 admin.login(a.username,password)
                 supervisor.login(s.username,password)
@@ -71,6 +73,11 @@ object PreLinkRequirementsChecks {
                 denied { supervisor.requireActiveSession() }
                 denied { supervisor.login(s.username,password) }
                 check(admin.requireActiveSession().id == a.id)
+                val adminLeave = root.previewDailyApproval(listOf(adminEmployee.id),leave,day,day,"DEMO admin leave")
+                root.approveDailyStatus(listOf(adminEmployee.id),leave,day,day,"DEMO admin leave",expectedPreviewSignature=adminLeave.signature)
+                denied { admin.requireActiveSession() }
+                denied { admin.login(a.username,password) }
+                check(root.requireActiveSession().role == UserRole.SUPER_ADMIN)
             }
         } finally {
             context.deleteDatabase(name)
