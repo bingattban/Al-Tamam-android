@@ -76,7 +76,21 @@ class CloudPilotBuild(unittest.TestCase):
         self.assertIn("passed.size == Step.entries.size", src)
         self.assertIn("passed.remove(Step.REVALIDATE)", src)
         self.assertIn("passed.remove(Step.SCOPE)", src)
-        self.assertIn("Step.REVALIDATE, Step.SCOPE -> if (Step.REFRESH in passed)", src)
+        self.assertIn("Step.REVALIDATE -> if (Step.REFRESH in passed) {", src)
+        self.assertIn("Step.SCOPE -> if (Step.REVALIDATE in passed) passed.add(step)", src)
+        revalidate = src.split("Step.REVALIDATE -> if (Step.REFRESH in passed) {", 1)[1].split("Step.SCOPE ->", 1)[0]
+        self.assertIn("passed.remove(Step.SCOPE)", revalidate)
+        gates = src.split("private fun canOperate(step: Step)", 1)[1].split("private fun updateButtons()", 1)[0]
+        for gate in ("Step.LOGIN -> false", "Step.REFRESH -> Step.LOGIN in passed",
+                     "Step.REVALIDATE -> Step.REFRESH in passed",
+                     "Step.SCOPE -> Step.REVALIDATE in passed", "Step.LOGOUT -> true"):
+            self.assertIn(gate, gates)
+        for button, step in (("refresh", "REFRESH"), ("revalidate", "REVALIDATE"),
+                             ("scope", "SCOPE"), ("logout", "LOGOUT")):
+            self.assertIn(f"{button}.isEnabled = active && canOperate(Step.{step})", src)
+        self.assertIn("if (!foreground || busy || !canOperate(step)) return", src)
+        signin = src.split("private fun signIn()", 1)[1].split("private fun operate(", 1)[0]
+        self.assertLess(signin.index("resetChecklist()"), signin.index("if (role == null"))
         self.assertIn("submit(candidate, Step.LOGIN)", src)
         self.assertIn("operate(Step.REFRESH) { it.refresh() }", src)
         self.assertIn("operate(Step.REVALIDATE) { it.revalidate() }", src)
