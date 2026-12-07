@@ -130,5 +130,35 @@ class DisabledGatewayReview(unittest.TestCase):
         self.assertEqual(result.stdout.decode('utf-8'), review_sql(PROJECT_REF))
 
 
+class DisabledGatewayRecoveryPlan(unittest.TestCase):
+    def test_restricted_reverse_only(self):
+        from cloud_pilot_disabled_gateway_recovery_plan import recovery_plan, recovery_statements, RECOVERY_GUARD
+        from cloud_pilot_bound_gateway_rehearsal import bound_guard
+        from cloud_pilot_disabled_gateway_review import review_statements
+        sql = recovery_plan(PROJECT_REF)
+        self.assertTrue(sql.endswith('\ncommit;\n'))
+        self.assertNotRegex(sql, r'(?im)^\s*(?:drop owned|reassign owned|drop table|truncate|delete|insert|update)\b')
+        self.assertNotRegex(sql, r'(?im)^\s*drop [^;]*\bcascade\b')
+        last = 0
+        for statement in (*review_statements(), RECOVERY_GUARD, *recovery_statements(), bound_guard()):
+            last = sql.index(statement.strip().rstrip(';')+';', last+1)
+        self.assertGreater(sql.index('DISABLED_GATEWAY_RECOVERY_PLAN_POSTFLIGHT_PASS', last), last)
+        for ref in ('', 'other-project', None):
+            with self.assertRaises(ValueError):
+                recovery_plan(ref)
+
+    def test_cli_requires_exact_target_and_confirmation(self):
+        script = ROOT / 'server/cloud_pilot_disabled_gateway_recovery_plan.py'
+        for args in ([], ['--staging-project-ref', PROJECT_REF],
+                     ['--staging-project-ref', 'other', '--confirm-recovery-plan-review']):
+            result = subprocess.run([sys.executable, str(script), *args], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b'')
+        result = subprocess.run([sys.executable, str(script), '--staging-project-ref',
+                                 PROJECT_REF, '--confirm-recovery-plan-review'], capture_output=True, check=True)
+        from cloud_pilot_disabled_gateway_recovery_plan import recovery_plan
+        self.assertEqual(result.stdout.decode('utf-8'), recovery_plan(PROJECT_REF))
+
+
 if __name__ == '__main__':
     unittest.main()
