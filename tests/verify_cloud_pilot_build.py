@@ -1,5 +1,10 @@
 """Offline isolation contract; real APK manifests are checked by build_cloud_pilot.sh."""
 from pathlib import Path
+import hashlib
+import sys
+import tempfile
+import warnings
+import zipfile
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -124,6 +129,46 @@ class CloudPilotBuild(unittest.TestCase):
         self.assertIn('> "$out/delivery/SOURCE_COMMIT.txt"', script)
         self.assertLess(script.index('source_commit=$(git rev-parse'), script.index('bash gradlew'))
         self.assertLess(script.index('sha256sum -c SHA256SUMS'), script.index('printf \'directory='))
+
+
+class CloudPilotDelivery(unittest.TestCase):
+    def test_offline_delivery_verifier(self):
+        sys.path.insert(0, str(ROOT / "server"))
+        try:
+            import cloud_pilot_verify_artifact as verifier
+        finally:
+            sys.path.pop(0)
+        commit = "a" * 40
+        source = (commit + "\n").encode()
+        apk = b"synthetic APK bytes"
+        sums = (f"{hashlib.sha256(apk).hexdigest()}  {verifier.APK}\n"
+                f"{hashlib.sha256(source).hexdigest()}  {verifier.SOURCE}\n").encode()
+        entries = [(verifier.APK, apk), (verifier.SOURCE, source), (verifier.SUMS, sums)]
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "pilot.zip"
+
+            def write(items):
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", UserWarning)
+                    with zipfile.ZipFile(archive, "w") as bundle:
+                        for name, data in items:
+                            bundle.writestr(name, data)
+
+            write(entries)
+            archive_hash = hashlib.sha256(archive.read_bytes()).hexdigest()
+            self.assertEqual(verifier.verify(archive, commit, archive_hash), hashlib.sha256(apk).hexdigest())
+            with self.assertRaises(ValueError):
+                verifier.verify(archive, "b" * 40)
+            with self.assertRaises(ValueError):
+                verifier.verify(archive, commit, "0" * 64)
+            for invalid in (entries[:2], entries + [entries[0]],
+                            entries + [("../unexpected", b"x")],
+                            [(verifier.APK, b"changed"), *entries[1:]],
+                            [*entries[:2], (verifier.SUMS, sums + b"extra\n")],
+                            [entries[0], (verifier.SOURCE, b"b" * 40 + b"\n"), entries[2]]):
+                write(invalid)
+                with self.assertRaises(ValueError):
+                    verifier.verify(archive, commit)
 
 
 if __name__ == "__main__":
