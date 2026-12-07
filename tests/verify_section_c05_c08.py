@@ -65,7 +65,7 @@ class SectionC05C08(unittest.TestCase):
         self.assertIn('sessionManager.isTimedOut()', REPO)
         account_reads = (R/'app/src/main/java/com/altamam/app/data/local/AccountReadQueries.kt').read_text()
         self.assertIn('u.is_active=1 AND u.auth_version=? AND u.role=?', account_reads)
-        self.assertIn("u.role<>'supervisor' OR e.is_active=1", account_reads)
+        self.assertIn("u.role='super_admin' OR e.is_active=1", account_reads)
         self.assertIn('binding.authVersion != user.authVersion', REPO)
 
     def test_timeout_not_reset_by_read_background_or_resume(self):
