@@ -68,6 +68,33 @@ class CloudPilotBuild(unittest.TestCase):
                           "Log.", "printStackTrace", "intent.get", "HostnameVerifier", "TrustManager"):
             self.assertNotIn(forbidden, src)
 
+    def test_phone_checklist_is_session_local_and_operation_specific(self):
+        src = (ROOT / "app/src/cloudPilot/java/com/altamam/app/pilot/CloudPilotActivity.kt").read_text()
+        for step in ("LOGIN", "REFRESH", "REVALIDATE", "SCOPE", "LOGOUT"):
+            self.assertIn("Step." + step, src)
+        self.assertIn("private val passed = mutableSetOf<Step>()", src)
+        self.assertIn("passed.size == Step.entries.size", src)
+        self.assertIn("passed.remove(Step.REVALIDATE)", src)
+        self.assertIn("passed.remove(Step.SCOPE)", src)
+        self.assertIn("Step.REVALIDATE, Step.SCOPE -> if (Step.REFRESH in passed)", src)
+        self.assertIn("submit(candidate, Step.LOGIN)", src)
+        self.assertIn("operate(Step.REFRESH) { it.refresh() }", src)
+        self.assertIn("operate(Step.REVALIDATE) { it.revalidate() }", src)
+        self.assertIn("operate(Step.SCOPE)", src)
+        self.assertIn("operate(Step.LOGOUT) { it.logout() }", src)
+        self.assertIn("step == Step.SCOPE", src)
+        self.assertIn("step == Step.LOGOUT", src)
+        self.assertIn("checklist = label(\"\").apply { isSaveEnabled = false }", src)
+        self.assertIn("resetChecklist(role)", src)
+        stopped = src.split("override fun onStop()", 1)[1].split("override fun onDestroy()", 1)[0]
+        self.assertIn("resetChecklist()", stopped)
+        rejected = src.split("is CloudAuthAdapter.Result.Rejected -> {", 1)[1]
+        self.assertIn("discard(current)", rejected)
+        self.assertIn("resetChecklist()", rejected)
+        self.assertLess(src.index("if (ticket != generation"), src.index("markStep(step)", src.index("if (ticket != generation")))
+        for forbidden in ("getSharedPreferences", "onSaveInstanceState", "ClipboardManager", "Intent.ACTION_SEND"):
+            self.assertNotIn(forbidden, src)
+
     def test_build_checks_both_apks(self):
         script = (ROOT / "tests/build_cloud_pilot.sh").read_text()
         self.assertIn("-PacceptanceSandbox=true :app:assembleDebug", script)
