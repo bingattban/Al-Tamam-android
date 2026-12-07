@@ -20,6 +20,9 @@ class UserRequirements(unittest.TestCase):
     def test_local_access_guard(self):
         r=(P/'data/AlTamamRepository.kt').read_text(); a=(P/'data/local/AccountReadQueries.kt').read_text()
         self.assertIn('isSupervisorOnLeave(writableDb',r);self.assertIn('isSupervisorOnLeave(db, empId',r);self.assertIn('isSupervisorOnLeave(db, actor.linkedEmployeeId',a)
+        self.assertIn('user.role != UserRole.SUPER_ADMIN && isSupervisorOnLeave(writableDb',r)
+        self.assertIn('if (user.role != UserRole.SUPER_ADMIN) {',r)
+        self.assertIn('actor.role != com.altamam.app.model.UserRole.SUPER_ADMIN',a)
         self.assertIn('لا يحق للمشرف تعديل إجازة معتمدة',r);self.assertIn('لا يحق للمشرف تعديل إجازة معتمدة',(P/'data/local/AttendanceCorrectionPlanner.kt').read_text())
     def test_note_role_storage_and_alert(self):
         r=(P/'data/AlTamamRepository.kt').read_text(); add=r.split('override fun addReminderNote',1)[1].split('override fun listReminderNotes',1)[0]
