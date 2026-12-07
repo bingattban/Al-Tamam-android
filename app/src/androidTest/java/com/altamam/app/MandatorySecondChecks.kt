@@ -134,7 +134,8 @@ object MandatorySecondChecks {
                 val audit = repo.listAuditLogs()
                 check(audit.any { it.actorUserId == root.id && it.beforeDetails.contains(shiftA.name) && it.afterDetails.contains("renamed") && !it.transactionId.isNullOrBlank() })
                 check(audit.none { it.beforeDetails.contains(password) || it.afterDetails.contains(password) })
-                repo.createUser("demoadmin", UserRole.ADMIN, "مدير اختبار معزول", null, password, password)
+                val adminEmployee = emp("ADMIN", "إدارة", day(0))
+                repo.createUser("demoadmin", UserRole.ADMIN, "مدير اختبار معزول", adminEmployee.id, password, password)
                 repo.logout()
                 denied { repo.commitExcelImport(batch) }
                 repo.login("demoadmin", password)
