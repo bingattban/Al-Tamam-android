@@ -42,5 +42,34 @@ class GatewayRehearsal(unittest.TestCase):
             self.assertIn(required, TARGET_GUARD)
 
 
+class BoundGatewayRehearsal(unittest.TestCase):
+    def test_exact_candidate_and_rollback_only(self):
+        from cloud_pilot_bound_gateway_rehearsal import rehearsal_sql as bound_sql, bound_guard, POSTFLIGHT
+        sql = bound_sql(PROJECT_REF)
+        self.assertTrue(sql.endswith('\nrollback;\n'))
+        self.assertNotRegex(sql, r'(?im)^\s*commit\s*;')
+        self.assertIn('set transaction isolation level serializable;', sql)
+        last = sql.index(bound_guard())
+        for statement in candidate_statements(managed_auth=True):
+            last = sql.index(statement.strip().rstrip(';')+';', last+1)
+        self.assertGreater(sql.index(POSTFLIGHT.strip(), last), last)
+        self.assertGreater(sql.index('BOUND_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY', last), last)
+        for ref in ('', 'other-project', None):
+            with self.assertRaises(ValueError):
+                bound_sql(ref)
+
+    def test_cli_requires_confirmation_and_exact_project(self):
+        script = ROOT / 'server/cloud_pilot_bound_gateway_rehearsal.py'
+        for args in ([], ['--staging-project-ref', PROJECT_REF],
+                     ['--staging-project-ref', 'other', '--confirm-rollback-only']):
+            result = subprocess.run([sys.executable, str(script), *args], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b'')
+        result = subprocess.run([sys.executable, str(script), '--staging-project-ref',
+                                 PROJECT_REF, '--confirm-rollback-only'], capture_output=True, check=True)
+        from cloud_pilot_bound_gateway_rehearsal import rehearsal_sql as bound_sql
+        self.assertEqual(result.stdout.decode('utf-8'), bound_sql(PROJECT_REF))
+
+
 if __name__ == '__main__':
     unittest.main()
