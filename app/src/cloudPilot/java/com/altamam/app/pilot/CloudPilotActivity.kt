@@ -60,7 +60,11 @@ class CloudPilotActivity : Activity() {
                 passed.remove(Step.SCOPE)
                 passed.add(step)
             }
-            Step.REVALIDATE, Step.SCOPE -> if (Step.REFRESH in passed) passed.add(step)
+            Step.REVALIDATE -> if (Step.REFRESH in passed) {
+                passed.remove(Step.SCOPE)
+                passed.add(step)
+            }
+            Step.SCOPE -> if (Step.REVALIDATE in passed) passed.add(step)
             Step.LOGOUT -> if (Step.LOGIN in passed) passed.add(step)
         }
         renderChecklist()
@@ -177,13 +181,21 @@ class CloudPilotActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun canOperate(step: Step): Boolean = when (step) {
+        Step.LOGIN -> false
+        Step.REFRESH -> Step.LOGIN in passed
+        Step.REVALIDATE -> Step.REFRESH in passed
+        Step.SCOPE -> Step.REVALIDATE in passed
+        Step.LOGOUT -> true // A tester may always end an active session early.
+    }
+
     private fun updateButtons() {
         login.isEnabled = foreground && !busy && adapter == null
         val active = foreground && !busy && adapter != null
-        refresh.isEnabled = active
-        revalidate.isEnabled = active
-        logout.isEnabled = active
-        scope.isEnabled = active
+        refresh.isEnabled = active && canOperate(Step.REFRESH)
+        revalidate.isEnabled = active && canOperate(Step.REVALIDATE)
+        logout.isEnabled = active && canOperate(Step.LOGOUT)
+        scope.isEnabled = active && canOperate(Step.SCOPE)
         keyInput.isEnabled = login.isEnabled
         username.isEnabled = login.isEnabled
         password.isEnabled = login.isEnabled
@@ -202,6 +214,7 @@ class CloudPilotActivity : Activity() {
         val config = CloudServerConfig.validate(PROJECT_REF, keyInput.text.toString().trim())
         val secret = password.text.toString()
         password.text.clear()
+        resetChecklist()
         if (role == null || CloudProvisioningPolicy.candidateEmail(name) == null ||
             config == null || secret.isEmpty() || secret.length > 1024) {
             status.text = "تحقق من الحساب التجريبي والدور المتوقع والمفتاح وكلمة المرور."
@@ -220,7 +233,7 @@ class CloudPilotActivity : Activity() {
     }
 
     private fun operate(step: Step, action: (CloudAuthAdapter) -> CloudAuthAdapter.Result) {
-        if (!foreground || busy) return
+        if (!foreground || busy || !canOperate(step)) return
         val current = adapter ?: return
         submit(current, step, action)
     }
