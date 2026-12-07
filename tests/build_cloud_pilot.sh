@@ -4,6 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ ! -e release.properties && ! -L release.properties && "${ALTAMAM_SIGNED_RELEASE:-}" != true ]]
 python3 tests/check_build_integrity.py wrapper
+# Record the actual checkout, not the PR head metadata (CI may build a merge ref).
+source_commit=$(git rev-parse --verify HEAD)
+[[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
+if [[ -n "${GITHUB_SHA:-}" && "$source_commit" != "$GITHUB_SHA" ]]; then
+    echo 'Cloud Pilot checkout does not match CI source SHA' >&2
+    exit 1
+fi
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 [[ -n "$sdk" ]]
 aapt="$sdk/build-tools/36.0.0/aapt2"
@@ -33,7 +40,11 @@ fi
 # Output deliberately separate from normal signed/test APK publication.
 mkdir -p "$out/delivery"
 cp "$normal" "$out/delivery/Al-Tamam-Cloud-Pilot-debug.apk"
-(cd "$out/delivery" && sha256sum Al-Tamam-Cloud-Pilot-debug.apk > SHA256SUMS)
+[[ "$(git rev-parse --verify HEAD)" == "$source_commit" ]]
+printf '%s\n' "$source_commit" > "$out/delivery/SOURCE_COMMIT.txt"
+(cd "$out/delivery" &&
+    sha256sum Al-Tamam-Cloud-Pilot-debug.apk SOURCE_COMMIT.txt > SHA256SUMS &&
+    sha256sum -c SHA256SUMS)
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     printf 'directory=%s\n' "$out/delivery" >> "$GITHUB_OUTPUT"
 fi
