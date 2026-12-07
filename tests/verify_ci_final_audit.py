@@ -50,6 +50,19 @@ class FinalAudit(unittest.TestCase):
         self.assertEqual(transition["historical_manifest_blob"], git_blob(historical))
         self.assertEqual(len(transition["changes"]), 44)
         effective=transition_inventory(protected, transition["changes"])
+        # Owner-requested admin leave policy. Keep the historical 44-entry
+        # transition intact; accept only these four reviewed exact blob changes.
+        # In particular, unlinked ordinary admins are no longer valid actors.
+        leave_policy_pins = {
+            "tests/verify_prelink_user_requirements.py": ("1aa845064ed332a92cc34224cf59aaeb2c0d453a", "853bdf24a3757f49cd41afbd522b231500caa5ec"),
+            "tests/verify_rbac_repository.kt": ("82b6d5b710361ba621f1ffbf8b383338d834876e", "dad723e3d43ed3da960e64aea31bba0a423ef790"),
+            "tests/verify_section_c05_c08.py": ("cf5e1f4ad0ad23065cd17526dda0c154cc86522c", "b06555a77c8bdc69f573f5d9162621cfd8f4c2ae"),
+            "tests/verify_rbac_05d.py": ("e8f9d71119819b292cf4ea16da3ac0a0afe9a224", "e6d72faef9f119e39136875017617c820bfdb10d"),
+        }
+        effective=transition_inventory(effective, {
+            path: dict(previous=previous, current=current, scope="local-security-and-data-integrity-tests")
+            for path, (previous, current) in leave_policy_pins.items()
+        })
         self.assertEqual(set(effective), set(protected))
         changed=[p for p,sha in effective.items() if not (ROOT/p).is_file()
                  or (ROOT/p).is_symlink() or git_blob((ROOT/p).read_bytes())!=sha]
