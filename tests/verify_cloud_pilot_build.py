@@ -131,6 +131,22 @@ class CloudPilotBuild(unittest.TestCase):
         self.assertLess(script.index('sha256sum -c SHA256SUMS'), script.index('printf \'directory='))
 
 
+    def test_real_delivery_gate_precedes_publication(self):
+        script = (ROOT / "tests/build_cloud_pilot.sh").read_text()
+        pack = 'python3 -m zipfile -c "$out/pilot-review.zip" Al-Tamam-Cloud-Pilot-debug.apk SOURCE_COMMIT.txt SHA256SUMS'
+        gate = 'python3 server/cloud_pilot_verify_artifact.py "$out/pilot-review.zip" --expected-source "$source_commit"'
+        self.assertIn("set -euo pipefail", script)
+        self.assertLess(script.index("sha256sum -c SHA256SUMS"), script.index(pack))
+        self.assertLess(script.index(pack), script.index(gate))
+        self.assertLess(script.index(gate), script.index('rm -- "$out/pilot-review.zip"'))
+        self.assertLess(script.index(gate), script.index("printf 'directory="))
+        self.assertIn("CLOUD_PILOT_SOURCE_COMMIT=%s", script)
+
+    def test_verifier_changes_trigger_pilot_ci(self):
+        workflow = (ROOT / ".github/workflows/cloud-pilot-build.yml").read_text()
+        self.assertIn("'server/cloud_pilot_verify_artifact.py'", workflow)
+
+
 class CloudPilotDelivery(unittest.TestCase):
     def test_offline_delivery_verifier(self):
         sys.path.insert(0, str(ROOT / "server"))
