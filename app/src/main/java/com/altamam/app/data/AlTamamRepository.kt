@@ -140,7 +140,7 @@ class AlTamamRepository(
             } else null
         }
         val eligible = candidate?.first?.let { user ->
-            user.isActive && user.hasValidRoleShape() && (user.role != UserRole.SUPERVISOR ||
+            user.isActive && user.hasValidRoleShape() && ((user.role != UserRole.SUPERVISOR && user.linkedEmployeeId == null) ||
                 (!user.linkedEmployeeId.isNullOrBlank() && isEmployeeActive(db, user.linkedEmployeeId)))
         } ?: false
         if (!credentialAttempts.verify(passwordInput, candidate?.second, eligible) || candidate == null) {
@@ -158,10 +158,10 @@ class AlTamamRepository(
                     if (fresh.moveToFirst()) fresh.getString(0) else null
                 }
                 if (current != user || currentHash != passwordHash || !user.isActive || !user.hasValidRoleShape() ||
-                    (user.role == UserRole.SUPERVISOR && !isEmployeeActive(writableDb, user.linkedEmployeeId.orEmpty()))) {
+                    ((user.role == UserRole.SUPERVISOR || user.linkedEmployeeId != null) && !isEmployeeActive(writableDb, user.linkedEmployeeId.orEmpty()))) {
                     throw DomainException("تغير الحساب أثناء تسجيل الدخول؛ أعد المحاولة")
                 }
-                if (user.role == UserRole.SUPERVISOR && isSupervisorOnLeave(writableDb, user.linkedEmployeeId.orEmpty(), DateUtils.todayStr())) {
+                if (user.role != UserRole.SUPER_ADMIN && isSupervisorOnLeave(writableDb, user.linkedEmployeeId.orEmpty(), DateUtils.todayStr())) {
                     throw DomainException("لا يمكن تسجيل الدخول خلال الإجازة المعتمدة")
                 }
                 if (upgradedHash != null) {
@@ -249,7 +249,7 @@ class AlTamamRepository(
         if (!user.hasValidRoleShape()) reject("بيانات صلاحيات الحساب غير صالحة؛ تم إلغاء الجلسة")
         if (!user.isActive) reject("تم تعطيل حسابك وإلغاء الجلسة")
         if (binding.authVersion != user.authVersion) reject("انتهت صلاحية الجلسة بعد تعديل بيانات الحساب، يرجى تسجيل الدخول مجدداً")
-        if (user.role == UserRole.SUPERVISOR) {
+        if (user.role == UserRole.SUPERVISOR || (user.role == UserRole.ADMIN && user.linkedEmployeeId != null)) {
             val empId = user.linkedEmployeeId
             if (empId.isNullOrBlank() || !isEmployeeActive(db, empId)) {
                 reject("تم إلغاء الجلسة لأن الفرد المرتبط ليس ضمن القوة النشطة")
@@ -417,14 +417,14 @@ class AlTamamRepository(
             val resolvedFullName = fullNameInput.trim()
             if (resolvedFullName.isBlank()) throw DomainException("يرجى إدخال الاسم الكامل")
             var resolvedEmpId: String? = null
-            if (role == UserRole.SUPERVISOR) {
+            if (role == UserRole.SUPERVISOR || (role == UserRole.ADMIN && linkedEmployeeId != null)) {
                 if (linkedEmployeeId.isNullOrBlank()) {
-                    throw DomainException("يجب ربط حساب المشرف بموظف نشط من كشف القوة")
+                    throw DomainException("يجب ربط الحساب بموظف نشط من كشف القوة")
                 }
                 val emp = getEmployeeByIdInternal(db, linkedEmployeeId)
                     ?: throw DomainException("الموظف المحدد غير موجود")
                 if (!emp.isActive) {
-                    throw DomainException("لا يمكن ربط مشرف بموظف مُزال من القوة")
+                    throw DomainException("لا يمكن ربط حساب بموظف مُزال من القوة")
                 }
                 resolvedEmpId = emp.id
             }
@@ -476,11 +476,11 @@ class AlTamamRepository(
             if (cleanName.isEmpty()) throw DomainException("يرجى إدخال الاسم الكامل")
 
             var resolvedEmpId = target.linkedEmployeeId
-            if (target.role == UserRole.SUPERVISOR) {
+            if (target.role == UserRole.SUPERVISOR || (target.role == UserRole.ADMIN && (newLinkedEmployeeId != null || target.linkedEmployeeId != null))) {
                 val empId = newLinkedEmployeeId ?: target.linkedEmployeeId
-                    ?: throw DomainException("يجب ربط حساب المشرف بموظف نشط")
+                    ?: throw DomainException("يجب ربط الحساب بموظف نشط")
                 val emp = getEmployeeByIdInternal(db, empId) ?: throw DomainException("الموظف غير موجود")
-                if (!emp.isActive) throw DomainException("لا يمكن ربط مشرف بموظف مُزال من القوة")
+                if (!emp.isActive) throw DomainException("لا يمكن ربط حساب بموظف مُزال من القوة")
                 resolvedEmpId = emp.id
             }
 
@@ -497,7 +497,7 @@ class AlTamamRepository(
             ) != 1) throw DomainException("تعذر تحديث الحساب؛ ألغيت المعاملة")
             insertAuditLog(
                 db, "تعديل مستخدم", actor, target.username,
-                "الاسم: ${target.fullName}", "الاسم: $cleanName"
+                "الاسم: ${target.fullName}، الفرد: ${target.linkedEmployeeId.orEmpty()}", "الاسم: $cleanName، الفرد: ${resolvedEmpId.orEmpty()}"
             )
             val saved = getUserByIdInternal(db, targetUserId) ?: throw DomainException("تعذر إعادة قراءة الحساب؛ ألغيت المعاملة")
             verifyTransactionActor(db, actor)
@@ -519,9 +519,9 @@ class AlTamamRepository(
             if (actor.role == UserRole.ADMIN && target.role != UserRole.SUPERVISOR) {
                 throw DomainException("الإدارة العادية لا تملك صلاحية تعطيل أو تفعيل حساب إدارة آخر")
             }
-            if (active && target.role == UserRole.SUPERVISOR) {
+            if (active && (target.role == UserRole.SUPERVISOR || target.linkedEmployeeId != null)) {
                 if (target.linkedEmployeeId.isNullOrBlank() || !isEmployeeActive(db, target.linkedEmployeeId)) {
-                    throw DomainException("لا يمكن تفعيل حساب مشرف مرتبط بموظف غير نشط")
+                    throw DomainException("لا يمكن تفعيل حساب مرتبط بموظف غير نشط")
                 }
             }
 
