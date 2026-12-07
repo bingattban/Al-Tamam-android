@@ -310,6 +310,31 @@ rollback;
                     self.assertEqual(sql("select to_regnamespace('at_pilot_exec') is null;"), "t")
                     self.assertEqual(sql("select prosecdef from pg_proc where oid='at_private.require_session_binding(uuid,uuid)'::regprocedure;"), "f")
                     self.assertEqual(sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;"), actor_snapshot)
+                # Exact staging-shaped rehearsal of the new leave policy, including
+                # independent restoration checks after a deliberately failed probe.
+                from cloud_pilot_admin_leave_rehearsal import rehearsal_sql as leave_rehearsal_sql
+                with self.assertRaises(ValueError):
+                    leave_rehearsal_sql("wrong-project")
+                leave_rehearsal = leave_rehearsal_sql(PROJECT_REF)
+                self.assertTrue(leave_rehearsal.strip().endswith("rollback;"))
+                self.assertNotRegex(leave_rehearsal.lower(), r"(?m)^\s*commit\b")
+                definitions = """select string_agg(pg_get_functiondef(oid), E'\\n' order by oid)
+                    from pg_proc where oid in ('at_access.active_membership(uuid)'::regprocedure,
+                    'at_access.block_supervisor_leave_token(jsonb)'::regprocedure,
+                    'at_private.require_active_role(uuid,uuid,uuid)'::regprocedure);"""
+                original_definitions = sql(definitions)
+                def leave_baseline():
+                    gateway_baseline()
+                    self.assertEqual(sql(definitions), original_definitions)
+                    self.assertEqual(sql("select count(*) from public.at_memberships where role='admin' and linked_employee_id is null;"), "1")
+                    self.assertEqual(sql("select count(*) from public.at_leave_permission_grants;"), "0")
+                    self.assertEqual(sql("select count(*) from public.at_leave_permission_members;"), "0")
+                self.assertEqual(sql(leave_rehearsal), "PILOT_ADMIN_LEAVE_REHEARSAL_PASS_ROLLBACK_ONLY|60")
+                leave_baseline()
+                sql(leave_rehearsal.replace("savepoint admin_case;", "select 1/0; savepoint admin_case;"), success=False)
+                leave_baseline()
+                sql(leave_rehearsal.replace("c95134c9-07b1-4f9b-a263-554b7f95c763", "00000000-0000-4000-8000-000000000099"), success=False)
+                leave_baseline()
                 self.assertEqual(sql(bound_rehearsal), "BOUND_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY|3")
                 gateway_baseline()
                 sql(bound_rehearsal.replace("c95134c9-07b1-4f9b-a263-554b7f95c763", "00000000-0000-4000-8000-000000000099"), success=False)
