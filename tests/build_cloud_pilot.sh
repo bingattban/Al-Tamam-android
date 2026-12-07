@@ -45,6 +45,13 @@ printf '%s\n' "$source_commit" > "$out/delivery/SOURCE_COMMIT.txt"
 (cd "$out/delivery" &&
     sha256sum Al-Tamam-Cloud-Pilot-debug.apk SOURCE_COMMIT.txt > SHA256SUMS &&
     sha256sum -c SHA256SUMS)
+# Exercise the independent verifier on the real delivery bytes before exposing
+# the upload directory. The rehearsal ZIP is outside that directory.
+(cd "$out/delivery" &&
+    python3 -m zipfile -c "$out/pilot-review.zip" Al-Tamam-Cloud-Pilot-debug.apk SOURCE_COMMIT.txt SHA256SUMS)
+python3 server/cloud_pilot_verify_artifact.py "$out/pilot-review.zip" --expected-source "$source_commit"
+rm -- "$out/pilot-review.zip"
+printf 'CLOUD_PILOT_SOURCE_COMMIT=%s\n' "$source_commit"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     printf 'directory=%s\n' "$out/delivery" >> "$GITHUB_OUTPUT"
 fi

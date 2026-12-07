@@ -5,6 +5,7 @@ on:
       - 'app/**'
       - 'tests/build_cloud_pilot.sh'
       - 'tests/verify_cloud_pilot_build.py'
+      - 'server/cloud_pilot_verify_artifact.py'
       - '.github/workflows/cloud-pilot-build.yml'
       - 'gradle/**'
       - 'gradlew'
