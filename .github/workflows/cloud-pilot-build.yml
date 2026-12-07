@@ -40,3 +40,25 @@ jobs:
           path: ${{ steps.pilot.outputs.directory }}
           if-no-files-found: error
           retention-days: 7
+      - name: Download published Cloud Pilot files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: Al-Tamam-Cloud-Pilot-debug
+          path: ${{ runner.temp }}/cloud-pilot-roundtrip
+      - name: Verify published files against the tested delivery
+        shell: bash
+        env:
+          DELIVERY_DIR: ${{ steps.pilot.outputs.directory }}
+          DOWNLOAD_DIR: ${{ runner.temp }}/cloud-pilot-roundtrip
+        run: |
+          set -euo pipefail
+          review=$(mktemp -d)
+          trap 'rm -rf -- "$review"' EXIT
+          # A fresh download must match all original files, not merely its own manifest.
+          diff -r --no-dereference -- "$DELIVERY_DIR" "$DOWNLOAD_DIR"
+          (
+            cd "$DOWNLOAD_DIR"
+            python3 -m zipfile -c "$review/download.zip" Al-Tamam-Cloud-Pilot-debug.apk SOURCE_COMMIT.txt SHA256SUMS
+          )
+          python3 server/cloud_pilot_verify_artifact.py "$review/download.zip" --expected-source "$GITHUB_SHA"
+          echo 'CLOUD_PILOT_PUBLISHED_CONTENT_MATCH'

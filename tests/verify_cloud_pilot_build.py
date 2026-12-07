@@ -147,6 +147,21 @@ class CloudPilotBuild(unittest.TestCase):
         self.assertIn("'server/cloud_pilot_verify_artifact.py'", workflow)
 
 
+    def test_published_delivery_roundtrip_is_required(self):
+        workflow = (ROOT / ".github/workflows/cloud-pilot-build.yml").read_text()
+        upload = workflow.index("actions/upload-artifact@")
+        download = workflow.index("actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093")
+        compare = workflow.index('diff -r --no-dereference -- "$DELIVERY_DIR" "$DOWNLOAD_DIR"')
+        verify = workflow.index('python3 server/cloud_pilot_verify_artifact.py "$review/download.zip" --expected-source "$GITHUB_SHA"')
+        self.assertLess(upload, download)
+        self.assertLess(download, compare)
+        self.assertLess(compare, verify)
+        self.assertIn("name: Al-Tamam-Cloud-Pilot-debug", workflow[download:compare])
+        self.assertIn("set -euo pipefail", workflow[download:compare])
+        self.assertNotIn("continue-on-error", workflow)
+        self.assertIn("CLOUD_PILOT_PUBLISHED_CONTENT_MATCH", workflow[verify:])
+
+
 class CloudPilotDelivery(unittest.TestCase):
     def test_offline_delivery_verifier(self):
         sys.path.insert(0, str(ROOT / "server"))
