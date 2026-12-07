@@ -354,6 +354,33 @@ rollback;
                             sql(restore)
                         self.assertEqual(sql(review), "DISABLED_GATEWAY_REVIEW_PASS_ONLY")
                 self.assertEqual(sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;"), actor_snapshot)
+                # Reverse plan is exercised only in the disposable cluster.
+                from cloud_pilot_disabled_gateway_recovery_plan import recovery_plan
+                recovery = recovery_plan(PROJECT_REF)
+                # An unexpected object must block DROP SCHEMA RESTRICT and roll back the entire plan.
+                sql("create table at_pilot_exec.unexpected_dependency(id integer);")
+                sql(recovery, success=False)
+                self.assertEqual(sql(review), "DISABLED_GATEWAY_REVIEW_PASS_ONLY")
+                self.assertEqual(sql("select to_regclass('at_pilot_exec.unexpected_dependency') is not null;"), "t")
+                sql("drop table at_pilot_exec.unexpected_dependency;")
+                # Extra privileges outside the reviewed candidate must not be silently removed.
+                sql("create table public.recovery_unexpected_dependency(id integer);")
+                sql("grant select on public.recovery_unexpected_dependency to altamam_fence_executor;")
+                sql(recovery, success=False)
+                self.assertEqual(sql(review), "DISABLED_GATEWAY_REVIEW_PASS_ONLY")
+                self.assertEqual(sql("select has_table_privilege('altamam_fence_executor','public.recovery_unexpected_dependency','SELECT');"), "t")
+                sql("revoke select on public.recovery_unexpected_dependency from altamam_fence_executor;")
+                sql("drop table public.recovery_unexpected_dependency;")
+                sql(recovery.replace("select 'DISABLED_GATEWAY_RECOVERY_PLAN_POSTFLIGHT_PASS'", "select 1/0; select 'DISABLED_GATEWAY_RECOVERY_PLAN_POSTFLIGHT_PASS'"), success=False)
+                self.assertEqual(sql(review), "DISABLED_GATEWAY_REVIEW_PASS_ONLY")
+                self.assertEqual(sql(recovery), "DISABLED_GATEWAY_RECOVERY_PLAN_POSTFLIGHT_PASS")
+                gateway_baseline()
+                sql(recovery, success=False)
+                gateway_baseline()
+                self.assertEqual(sql(disabled), "DISABLED_GATEWAY_INSTALL_PLAN_POSTFLIGHT_PASS")
+                self.assertEqual(sql(review), "DISABLED_GATEWAY_REVIEW_PASS_ONLY")
+                self.assertEqual(sql(recovery), "DISABLED_GATEWAY_RECOVERY_PLAN_POSTFLIGHT_PASS")
+                gateway_baseline()
             finally:
                 if (data / "postmaster.pid").exists():
                     stopped = run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "30", "stop")
