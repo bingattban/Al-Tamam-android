@@ -115,7 +115,15 @@ class CloudPilotBuild(unittest.TestCase):
         self.assertIn("-PacceptanceSandbox=true -PcloudPilot=true :app:lintDebug :app:assembleDebug", script)
         self.assertIn("Normal acceptance APK includes pilot network surface", script)
         self.assertIn("Pilot unexpectedly exposes local sign-in", script)
-        self.assertIn("sha256sum Al-Tamam-Cloud-Pilot-debug.apk", script)
+        self.assertIn("sha256sum Al-Tamam-Cloud-Pilot-debug.apk SOURCE_COMMIT.txt > SHA256SUMS", script)
+        self.assertIn("sha256sum -c SHA256SUMS", script)
+        self.assertIn('source_commit=$(git rev-parse --verify HEAD)', script)
+        self.assertIn('[[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]', script)
+        self.assertIn('[[ -n "${GITHUB_SHA:-}" && "$source_commit" != "$GITHUB_SHA" ]]', script)
+        self.assertIn('[[ "$(git rev-parse --verify HEAD)" == "$source_commit" ]]', script)
+        self.assertIn('> "$out/delivery/SOURCE_COMMIT.txt"', script)
+        self.assertLess(script.index('source_commit=$(git rev-parse'), script.index('bash gradlew'))
+        self.assertLess(script.index('sha256sum -c SHA256SUMS'), script.index('printf \'directory='))
 
 
 if __name__ == "__main__":
