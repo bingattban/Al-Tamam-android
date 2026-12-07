@@ -47,7 +47,7 @@ private open class GuardDb(private val accounts: Map<String, UserAccount>, priva
         }
     }
 }
-private fun account(id: String, role: UserRole, root: Boolean = role == UserRole.SUPER_ADMIN, active: Boolean = true, link: String? = if (role == UserRole.SUPERVISOR) "employee" else null) =
+private fun account(id: String, role: UserRole, root: Boolean = role == UserRole.SUPER_ADMIN, active: Boolean = true, link: String? = if (role != UserRole.SUPER_ADMIN) "employee" else null) =
     UserAccount(id,id,"$id@example.invalid",id,role,link,active,root,"t","t",1L)
 fun main() {
     var count = 0
@@ -78,6 +78,8 @@ fun main() {
         "restore" to { it.restoreEncryptedBackup(byteArrayOf(),"abc123","abc123") }
     )
     denial("supervisor on leave: session",supervisor,expected="الإجازة المعتمدة",supervisorOnLeave=true) { it.requireActiveSession() }
+    denial("admin on leave: session",admin,expected="الإجازة المعتمدة",supervisorOnLeave=true) { it.requireActiveSession() }
+    denial("unlinked admin",admin.copy(linkedEmployeeId=null)) { it.requireActiveSession() }
     for ((name,action) in sensitive) { denial("supervisor: $name",supervisor,expected="لا تملك الصلاحية",action=action); denial("anonymous: $name",null,expected="يجب تسجيل الدخول",action=action) }
     for (name in listOf("delete audit","daily config","daily status","daily read","create backup","read safety")) denial("admin: $name",admin,expected="لا تملك الصلاحية",action=sensitive.getValue(name))
     for (target in listOf(root,otherAdmin)) {
