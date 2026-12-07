@@ -134,11 +134,14 @@ object MandatorySecondChecks {
                 val audit = repo.listAuditLogs()
                 check(audit.any { it.actorUserId == root.id && it.beforeDetails.contains(shiftA.name) && it.afterDetails.contains("renamed") && !it.transactionId.isNullOrBlank() })
                 check(audit.none { it.beforeDetails.contains(password) || it.afterDetails.contains(password) })
-                val adminEmployee = emp("ADMIN", "إدارة", day(0))
-                repo.createUser("demoadmin", UserRole.ADMIN, "مدير اختبار معزول", adminEmployee.id, password, password)
+                // Reuse the active employee whose approved leave ended on day(4).
+                // Do not add a row after the rollback snapshot: the roster must remain exact.
+                val admin = repo.createUser("demoadmin", UserRole.ADMIN, "مدير اختبار معزول", a.id, password, password)
+                check(admin.linkedEmployeeId == a.id)
+                check(rows("SELECT * FROM employees ORDER BY id") == before)
                 repo.logout()
                 denied { repo.commitExcelImport(batch) }
-                repo.login("demoadmin", password)
+                check(repo.login("demoadmin", password).id == admin.id)
                 // Another authorized administrator must not commit the original user's preview.
                 denied { repo.commitExcelImport(batch) }
                 check(rows("SELECT * FROM employees ORDER BY id") == before)
