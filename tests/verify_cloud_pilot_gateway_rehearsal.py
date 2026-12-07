@@ -71,5 +71,36 @@ class BoundGatewayRehearsal(unittest.TestCase):
         self.assertEqual(result.stdout.decode('utf-8'), bound_sql(PROJECT_REF))
 
 
+class DisabledGatewayInstallPlan(unittest.TestCase):
+    def test_explicit_disabled_candidate_only(self):
+        from cloud_pilot_disabled_gateway_install_plan import disabled_install_plan, ORIGINAL, DISABLED, DISABLED_POSTFLIGHT
+        sql = disabled_install_plan(PROJECT_REF)
+        self.assertTrue(sql.endswith('\ncommit;\n'))
+        self.assertNotIn(ORIGINAL+';', sql)
+        self.assertIn(DISABLED+';', sql)
+        self.assertNotRegex(sql, r'(?im)^\s*alter role\s+\S+\s+login\b')
+        self.assertNotRegex(sql, r'(?im)^\s*(?:create|alter) role[^;]*\bpassword\b')
+        last = 0
+        for statement in candidate_statements(managed_auth=True):
+            expected = DISABLED if statement == ORIGINAL else statement
+            last = sql.index(expected.strip().rstrip(';')+';', last+1)
+        self.assertGreater(sql.index(DISABLED_POSTFLIGHT.strip(), last), last)
+        for ref in ('', 'other-project', None):
+            with self.assertRaises(ValueError):
+                disabled_install_plan(ref)
+
+    def test_cli_requires_exact_project_and_explicit_review(self):
+        script = ROOT / 'server/cloud_pilot_disabled_gateway_install_plan.py'
+        for args in ([], ['--staging-project-ref', PROJECT_REF],
+                     ['--staging-project-ref', 'other', '--confirm-disabled-plan-review']):
+            result = subprocess.run([sys.executable, str(script), *args], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b'')
+        result = subprocess.run([sys.executable, str(script), '--staging-project-ref',
+                                 PROJECT_REF, '--confirm-disabled-plan-review'], capture_output=True, check=True)
+        from cloud_pilot_disabled_gateway_install_plan import disabled_install_plan
+        self.assertEqual(result.stdout.decode('utf-8'), disabled_install_plan(PROJECT_REF))
+
+
 if __name__ == '__main__':
     unittest.main()
