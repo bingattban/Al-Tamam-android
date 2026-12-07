@@ -191,7 +191,8 @@ object RepositoryAttendanceChecks {
 
                 completedSection("reports-import-exceptions")
                 // PHASE 10: real encrypted backup, preflight, forbidden role, rollback and recovery.
-                val admin = repo.createUser("demobackupadmin", UserRole.ADMIN, "DEMO backup admin", null, password, password)
+                val adminEmployee = repo.addEmployee("DEMO-BACKUP-ADMIN", "جندي", "تجريبي فرد إدارة مستقل", shift.id, day(0), false)
+                val admin = repo.createUser("demobackupadmin", UserRole.ADMIN, "DEMO backup admin", adminEmployee.id, password, password)
                 val backupSupervisor = repo.createUser("demobackupsup", UserRole.SUPERVISOR, "DEMO backup supervisor", c.id, password, password)
                 val tables = listOf("employees", "employee_membership_periods", "employee_history", "employee_code_registry", "shifts", "statuses",
                     "status_definition_history", "users", "leave_permission_grants", "leave_permission_members", "grant_member_periods", "excluded_attendance", "daily_attendance", "import_runs", "import_row_results")

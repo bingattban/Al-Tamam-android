@@ -97,6 +97,7 @@ class UsersActivity : BaseAuthActivity() {
                             contentColor = if (u.isActive) ext.success else ext.danger
                         )
                         u.linkedEmployeeId?.let { Text("مرتبط بالموظف: ${activeEmps[it]?.fullName ?: "غير نشط / مُزال"}") }
+                        if (u.role == UserRole.ADMIN && u.linkedEmployeeId == null) Text("حساب الإدارة يحتاج ربطًا بفرد نشط قبل تسجيل الدخول", color = MaterialTheme.colorScheme.error)
                         val canManage = model.canManage(u)
                         if (canManage) {
                             HorizontalDivider()
@@ -137,7 +138,7 @@ class UsersActivity : BaseAuthActivity() {
         val target = request.target
         val people = request.people
         var role by remember { mutableStateOf(target?.role ?: UserRole.SUPERVISOR) }
-        var linkedEmp by remember { mutableStateOf(people.firstOrNull { it.id == target?.linkedEmployeeId } ?: people.firstOrNull().takeIf { target == null }) }
+        var linkedEmp by remember { mutableStateOf(people.firstOrNull { it.id == target?.linkedEmployeeId }) }
         var username by remember { mutableStateOf(target?.username.orEmpty()) }
         var fullName by remember { mutableStateOf(target?.fullName ?: linkedEmp?.fullName.orEmpty()) }
         var autoName by remember { mutableStateOf(linkedEmp?.fullName.takeIf { target == null }) }
@@ -146,7 +147,7 @@ class UsersActivity : BaseAuthActivity() {
         var error by remember { mutableStateOf("") }
         fun close() { password = ""; confirm = ""; model.closeEditor(request) }
         val needsPassword = request.reset || target == null
-        val needsEmployee = !request.reset && role == UserRole.SUPERVISOR
+        val needsEmployee = !request.reset && role != UserRole.SUPER_ADMIN
         val title = when { request.reset -> "تعيين كلمة مرور جديدة لـ ${target?.username}"; target == null -> "إضافة مستخدم جديد"; else -> "تعديل حساب: ${target.username}" }
         AlertDialog(onDismissRequest = { if (!loading) close() },
             properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn, dismissOnBackPress = !loading, dismissOnClickOutside = !loading),
@@ -158,11 +159,11 @@ class UsersActivity : BaseAuthActivity() {
                         TamamSelect("نوع الحساب", listOf(UserRole.SUPERVISOR, UserRole.ADMIN), role, { it.arabicLabel }, enabled = !loading) { role = it }
                     }
                     if (needsEmployee) {
-                        TamamSelect<Employee?>("الفرد المرتبط بحساب المشرف", people, linkedEmp, { it?.let { e -> "${e.employeeCode} | ${e.rank} ${e.fullName}" } ?: "اختر فردا" }, enabled = !loading) { person ->
+                        TamamSelect<Employee?>("الفرد المرتبط بالحساب", people, linkedEmp, { it?.let { e -> "${e.employeeCode} | ${e.rank} ${e.fullName}" } ?: "اختر فردا" }, enabled = !loading) { person ->
                             linkedEmp = person
                             if (target == null && (fullName.isBlank() || fullName == autoName)) { fullName = person?.fullName.orEmpty(); autoName = person?.fullName }
                         }
-                        if (people.isEmpty()) Text("لا يمكن ربط مشرف دون فرد نشط", color = MaterialTheme.colorScheme.error)
+                        if (people.isEmpty()) Text("لا يمكن ربط الحساب دون فرد نشط", color = MaterialTheme.colorScheme.error)
                     }
                     if (!request.reset) OutlinedTextField(fullName, { fullName = it }, label = { Text("الاسم الكامل") }, singleLine = true, enabled = !loading, modifier = Modifier.fillMaxWidth())
                     if (needsPassword) {

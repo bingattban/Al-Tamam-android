@@ -1,6 +1,8 @@
 """Offline isolation contract; real APK manifests are checked by build_cloud_pilot.sh."""
 from pathlib import Path
 import hashlib
+import os
+import subprocess
 import sys
 import tempfile
 import warnings
@@ -149,17 +151,83 @@ class CloudPilotBuild(unittest.TestCase):
 
     def test_published_delivery_roundtrip_is_required(self):
         workflow = (ROOT / ".github/workflows/cloud-pilot-build.yml").read_text()
-        upload = workflow.index("actions/upload-artifact@")
-        download = workflow.index("actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093")
-        compare = workflow.index('diff -r --no-dereference -- "$DELIVERY_DIR" "$DOWNLOAD_DIR"')
-        verify = workflow.index('python3 server/cloud_pilot_verify_artifact.py "$review/download.zip" --expected-source "$GITHUB_SHA"')
-        self.assertLess(upload, download)
-        self.assertLess(download, compare)
-        self.assertLess(compare, verify)
-        self.assertIn("name: Al-Tamam-Cloud-Pilot-debug", workflow[download:compare])
-        self.assertIn("set -euo pipefail", workflow[download:compare])
+        script = (ROOT / "tests/download_cloud_pilot.sh").read_text()
+        self.assertLess(workflow.index("actions/upload-artifact@"), workflow.index("run: bash tests/download_cloud_pilot.sh"))
+        self.assertIn("id: upload_pilot", workflow)
+        self.assertIn("steps.upload_pilot.outputs.artifact-id", workflow)
+        self.assertIn("steps.upload_pilot.outputs.artifact-digest", workflow)
+        self.assertIn("actions: read", workflow)
+        self.assertIn("'tests/download_cloud_pilot.sh'", workflow)
+        self.assertIn("set -euo pipefail", script)
+        self.assertIn("/actions/artifacts/$ARTIFACT_ID/zip", script)
+        self.assertIn("for attempt in 1 2 3 4; do", script)
         self.assertNotIn("continue-on-error", workflow)
-        self.assertIn("CLOUD_PILOT_PUBLISHED_CONTENT_MATCH", workflow[verify:])
+        self.assertNotIn("actions: write", workflow)
+        self.assertNotIn(" --location-trusted ", "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#")))
+        verify = script.index('python3 server/cloud_pilot_verify_artifact.py "$archive" --expected-source "$GITHUB_SHA" --expected-archive-sha256 "$expected_digest"')
+        extract = script.index('python3 -m zipfile -e "$archive"')
+        compare = script.index('diff -r --no-dereference -- "$DELIVERY_DIR" "$review/files"')
+        self.assertLess(verify, extract)
+        self.assertLess(extract, compare)
+        self.assertLess(compare, script.index("CLOUD_PILOT_PUBLISHED_CONTENT_MATCH"))
+
+    def test_exact_download_retries_and_fails_closed(self):
+        # Real Bash + verifier; fake curl/sleep prevent network and delays.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            delivery = root / "delivery"
+            delivery.mkdir()
+            apk = b"synthetic APK bytes"
+            source = b"a" * 40 + b"\n"
+            names = ("Al-Tamam-Cloud-Pilot-debug.apk", "SOURCE_COMMIT.txt", "SHA256SUMS")
+            sums = (f"{hashlib.sha256(apk).hexdigest()}  {names[0]}\n"
+                    f"{hashlib.sha256(source).hexdigest()}  {names[1]}\n").encode()
+            for name, data in zip(names, (apk, source, sums)):
+                (delivery / name).write_bytes(data)
+            archive = root / "fixture.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                for name in names:
+                    bundle.write(delivery / name, name)
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            curl = bin_dir / "curl"
+            curl.write_text("""#!/usr/bin/env python3
+import os, pathlib, shutil, sys
+p = pathlib.Path(os.environ["ATTEMPTS"])
+count = int(p.read_text()) + 1 if p.exists() else 1
+p.write_text(str(count))
+assert sys.argv[-1] == "https://api.github.com/repos/fixture/repo/actions/artifacts/123/zip"
+if count <= int(os.environ["FAIL_FIRST"]):
+    sys.exit(22)
+shutil.copyfile(os.environ["FIXTURE"], sys.argv[sys.argv.index("--output") + 1])
+""")
+            sleep = bin_dir / "sleep"
+            sleep.write_text("#!/bin/sh\nexit 0\n")
+            for file in (curl, sleep):
+                file.chmod(0o700)
+            attempts = root / "attempts"
+            env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+                       ARTIFACT_ID="123", ARTIFACT_DIGEST=digest, GH_TOKEN="synthetic-token",
+                       GITHUB_REPOSITORY="fixture/repo", GITHUB_SHA="a" * 40, DELIVERY_DIR=str(delivery),
+                       ATTEMPTS=str(attempts), FIXTURE=str(archive))
+
+            def run(fail_first, expected, count, **overrides):
+                attempts.unlink(missing_ok=True)
+                result = subprocess.run(["bash", str(ROOT / "tests/download_cloud_pilot.sh")],
+                                        env={**env, "FAIL_FIRST": str(fail_first), **overrides},
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode == 0, expected, result.stdout + result.stderr)
+                self.assertEqual("CLOUD_PILOT_PUBLISHED_CONTENT_MATCH" in result.stdout, expected)
+                self.assertEqual(int(attempts.read_text()) if attempts.exists() else 0, count)
+
+            run(0, True, 1)
+            run(2, True, 3, ARTIFACT_DIGEST="sha256:" + digest)
+            run(4, False, 4)
+            run(0, False, 1, ARTIFACT_DIGEST="b" * 64)
+            run(0, False, 0, ARTIFACT_ID="not-an-id")
+            (delivery / names[0]).write_bytes(b"altered original")
+            run(0, False, 1)
 
 
 class CloudPilotDelivery(unittest.TestCase):
