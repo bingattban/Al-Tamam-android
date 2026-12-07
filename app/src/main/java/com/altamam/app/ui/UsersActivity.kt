@@ -97,7 +97,7 @@ class UsersActivity : BaseAuthActivity() {
                             contentColor = if (u.isActive) ext.success else ext.danger
                         )
                         u.linkedEmployeeId?.let { Text("مرتبط بالموظف: ${activeEmps[it]?.fullName ?: "غير نشط / مُزال"}") }
-                        if (u.role == UserRole.ADMIN && u.linkedEmployeeId == null) Text("يجب ربط حساب الإدارة بفرد لتطبيق منع الدخول أثناء الإجازة", color = MaterialTheme.colorScheme.error)
+                        if (u.role == UserRole.ADMIN && u.linkedEmployeeId == null) Text("حساب الإدارة يحتاج ربطًا بفرد نشط قبل تسجيل الدخول", color = MaterialTheme.colorScheme.error)
                         val canManage = model.canManage(u)
                         if (canManage) {
                             HorizontalDivider()
@@ -138,7 +138,7 @@ class UsersActivity : BaseAuthActivity() {
         val target = request.target
         val people = request.people
         var role by remember { mutableStateOf(target?.role ?: UserRole.SUPERVISOR) }
-        var linkedEmp by remember { mutableStateOf(people.firstOrNull { it.id == target?.linkedEmployeeId } ?: people.firstOrNull().takeIf { target == null }) }
+        var linkedEmp by remember { mutableStateOf(people.firstOrNull { it.id == target?.linkedEmployeeId }) }
         var username by remember { mutableStateOf(target?.username.orEmpty()) }
         var fullName by remember { mutableStateOf(target?.fullName ?: linkedEmp?.fullName.orEmpty()) }
         var autoName by remember { mutableStateOf(linkedEmp?.fullName.takeIf { target == null }) }
