@@ -415,6 +415,9 @@ def run_checks(with_gateway=False):
             for suffix in SUFFIXES:
                 if suffix != '_session_dispatch':
                     fixture(suffix)
+            # Candidate changes must roll back before baseline checks or gateway integration.
+            sql('-f', ROOT / 'server' / 'test_admin_leave_gate_candidate.sql')
+            sql(input=EMPTY_CHECK, text=True)
             check_reminder_audit_contention(sql, connect)
             check_edit_contention(sql, connect)
             check_grant_row_contention(sql, connect)
