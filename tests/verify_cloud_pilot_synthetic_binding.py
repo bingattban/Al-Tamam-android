@@ -329,6 +329,28 @@ rollback;
                     self.assertEqual(sql("select count(*) from public.at_memberships where role='admin' and linked_employee_id is null;"), "1")
                     self.assertEqual(sql("select count(*) from public.at_leave_permission_grants;"), "0")
                     self.assertEqual(sql("select count(*) from public.at_leave_permission_members;"), "0")
+                # Review an explicitly selected account and employee without modifying the fixture.
+                from cloud_pilot_admin_binding_review import review_sql
+                admin_actor = sql("select user_id from public.at_memberships where role='admin';")
+                other_actor = sql("select user_id from public.at_memberships where role='supervisor';")
+                with self.assertRaises(ValueError):
+                    review_sql("wrong-project", admin_actor, "PILOT-ALLOW")
+                with self.assertRaises(ValueError):
+                    review_sql(PROJECT_REF, admin_actor, "PILOT-SUP")
+                with self.assertRaises(ValueError):
+                    review_sql(PROJECT_REF, "invalid-uuid", "PILOT-ALLOW")
+                for code in ("PILOT-ALLOW", "PILOT-DENY"):
+                    selection = review_sql(PROJECT_REF, admin_actor, code)
+                    self.assertIn("repeatable read read only", selection)
+                    self.assertTrue(selection.strip().endswith("rollback;"))
+                    self.assertNotRegex(selection.lower(), r"(?m)^\s*(?:insert|update|delete|commit|grant|revoke|alter|drop|truncate|create)\b")
+                    self.assertEqual(sql(selection), "PILOT_ADMIN_SELECTION_REVIEW_ONLY|" + code)
+                    leave_baseline()
+                    sql(review_sql(PROJECT_REF, other_actor, code), success=False)
+                    leave_baseline()
+                    # Drift only in the selection guard, not the shared fixture guard.
+                    sql(selection.replace("and employee_code='" + code + "'", "and employee_code='PILOT-FOREIGN'"), success=False)
+                    leave_baseline()
                 self.assertEqual(sql(leave_rehearsal), "PILOT_ADMIN_LEAVE_REHEARSAL_PASS_ROLLBACK_ONLY|60")
                 leave_baseline()
                 sql(leave_rehearsal.replace("savepoint admin_case;", "select 1/0; savepoint admin_case;"), success=False)
