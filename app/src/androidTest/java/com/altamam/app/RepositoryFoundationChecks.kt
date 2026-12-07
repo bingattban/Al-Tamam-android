@@ -77,11 +77,13 @@ object RepositoryFoundationChecks {
                 val custom = root.addCustomStatus("DEMO حالة", "X", "#123456")
                 root.updateCustomStatus(custom.id, "DEMO حالة معدلة", "Y", "#654321", custom)
                 check(root.getStatusDefinitionHistory(custom.id).map { it.symbol }.containsAll(listOf("X", "Y")))
-                val adminUser = root.createUser("demoadminh", UserRole.ADMIN, "DEMO admin", null, password, password)
-                val otherAdmin = root.createUser("demoadminother", UserRole.ADMIN, "DEMO other", null, password, password)
+                val adminEmployee = root.addEmployee("DEMO-H-ADMIN", "جندي", "تجريبي فرد إدارة مستقل", first.id, joined, false)
+                denied { root.createUser("demounlinked", UserRole.ADMIN, "DEMO unlinked", null, password, password) }
+                val adminUser = root.createUser("demoadminh", UserRole.ADMIN, "DEMO admin", adminEmployee.id, password, password)
+                val otherAdmin = root.createUser("demoadminother", UserRole.ADMIN, "DEMO other", adminEmployee.id, password, password)
                 val sup = root.createUser("demosuph", UserRole.SUPERVISOR, "DEMO supervisor", employee.id, password, password)
                 admin.login(adminUser.username, password)
-                val createdByAdmin = admin.createUser("demoadminnew", UserRole.ADMIN, "DEMO created admin", null, password, password)
+                val createdByAdmin = admin.createUser("demoadminnew", UserRole.ADMIN, "DEMO created admin", adminEmployee.id, password, password)
                 check(createdByAdmin.role == UserRole.ADMIN)
                 denied { admin.deleteUser(otherAdmin.id, otherAdmin) }
                 denied { admin.resetUserPassword(otherAdmin.id, password, password, otherAdmin) }
