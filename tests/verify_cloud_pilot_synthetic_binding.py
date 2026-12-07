@@ -335,6 +335,25 @@ rollback;
                 self.assertIn("not permitted to log in", blocked_login.stderr)
                 sql(disabled, success=False)
                 self.assertEqual(sql("select count(*) from pg_roles where rolname in ('altamam_fence_gateway','altamam_fence_executor') and not rolcanlogin;"), "2")
+                from cloud_pilot_disabled_gateway_review import review_sql
+                review = review_sql(PROJECT_REF)
+                self.assertEqual(sql(review), "DISABLED_GATEWAY_REVIEW_PASS_ONLY")
+                # Deliberate drift in disposable cluster only, independently restore each case.
+                for change, restore in (
+                    ("alter role altamam_fence_gateway login;", "alter role altamam_fence_gateway nologin;"),
+                    ("grant usage on schema at_pilot_exec to authenticated;", "revoke usage on schema at_pilot_exec from authenticated;"),
+                    ("grant select on public.at_employees to altamam_fence_gateway;", "revoke select on public.at_employees from altamam_fence_gateway;"),
+                    ("alter policy pilot_executor_no_update on public.at_employees with check (true);",
+                     "alter policy pilot_executor_no_update on public.at_employees with check (false);"),
+                ):
+                    with self.subTest(drift=change):
+                        sql(change)
+                        try:
+                            sql(review, success=False)
+                        finally:
+                            sql(restore)
+                        self.assertEqual(sql(review), "DISABLED_GATEWAY_REVIEW_PASS_ONLY")
+                self.assertEqual(sql("select string_agg(role || '=' || user_id::text, ',' order by role) from public.at_memberships;"), actor_snapshot)
             finally:
                 if (data / "postmaster.pid").exists():
                     stopped = run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "30", "stop")

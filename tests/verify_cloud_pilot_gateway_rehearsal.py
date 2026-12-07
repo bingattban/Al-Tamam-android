@@ -102,5 +102,33 @@ class DisabledGatewayInstallPlan(unittest.TestCase):
         self.assertEqual(result.stdout.decode('utf-8'), disabled_install_plan(PROJECT_REF))
 
 
+class DisabledGatewayReview(unittest.TestCase):
+    def test_read_only_and_explicit_target(self):
+        from cloud_pilot_disabled_gateway_review import review_sql, review_statements
+        sql = review_sql(PROJECT_REF)
+        self.assertIn('repeatable read read only;', sql)
+        self.assertTrue(sql.endswith('\nrollback;\n'))
+        self.assertNotRegex(sql, r'(?im)^\s*(?:commit|grant|revoke|alter|drop|truncate|create|insert|update|delete)\b')
+        last = 0
+        for statement in review_statements():
+            last = sql.index(statement.strip().rstrip(';')+';', last+1)
+        self.assertGreater(sql.index('DISABLED_GATEWAY_REVIEW_PASS_ONLY', last), last)
+        for ref in ('', 'other-project', None):
+            with self.assertRaises(ValueError):
+                review_sql(ref)
+
+    def test_cli_requires_review_confirmation(self):
+        script = ROOT / 'server/cloud_pilot_disabled_gateway_review.py'
+        for args in ([], ['--staging-project-ref', PROJECT_REF],
+                     ['--staging-project-ref', 'other', '--confirm-read-only-review']):
+            result = subprocess.run([sys.executable, str(script), *args], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b'')
+        result = subprocess.run([sys.executable, str(script), '--staging-project-ref',
+                                 PROJECT_REF, '--confirm-read-only-review'], capture_output=True, check=True)
+        from cloud_pilot_disabled_gateway_review import review_sql
+        self.assertEqual(result.stdout.decode('utf-8'), review_sql(PROJECT_REF))
+
+
 if __name__ == '__main__':
     unittest.main()
