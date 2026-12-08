@@ -378,6 +378,41 @@ rollback;
                 leave_baseline()
                 sql(leave_rehearsal.replace("c95134c9-07b1-4f9b-a263-554b7f95c763", "00000000-0000-4000-8000-000000000099"), success=False)
                 leave_baseline()
+                # Candidate installation is exercised permanently only in this disposable DB.
+                from cloud_pilot_admin_leave_install_plan import install_plan, definitions as reviewed_definitions, BASELINE, FUNCTIONS
+                with self.assertRaises(ValueError):
+                    install_plan("wrong-project", admin_actor, "PILOT-ALLOW")
+                with self.assertRaises(ValueError):
+                    install_plan(PROJECT_REF, admin_actor, "PILOT-SUP")
+                with self.assertRaises(ValueError):
+                    install_plan(PROJECT_REF, "invalid-uuid", "PILOT-ALLOW")
+                for code in ("PILOT-ALLOW", "PILOT-DENY"):
+                    install = install_plan(PROJECT_REF, admin_actor, code)
+                    self.assertTrue(install.strip().endswith("commit;"))
+                    self.assertEqual(sql(install.replace("commit;", "rollback;")), "PILOT_ADMIN_LEAVE_INSTALL_PLAN_PASS")
+                    leave_baseline()
+                    sql(install_plan(PROJECT_REF, other_actor, code), success=False)
+                    leave_baseline()
+                    sql(install.replace("select 'PILOT_ADMIN_LEAVE_INSTALL_PLAN_PASS'", "select 1/0; select 'PILOT_ADMIN_LEAVE_INSTALL_PLAN_PASS'"), success=False)
+                    leave_baseline()
+                    # Reject an incorrect original function body even with unchanged ACL and identity.
+                    original = reviewed_definitions(BASELINE)["at_access.block_supervisor_leave_token"][0]
+                    restore = original.replace("create function", "create or replace function", 1)
+                    drift = restore.replace("لا يمكن تسجيل الدخول خلال الإجازة المعتمدة", "synthetic drift")
+                    self.assertNotEqual(drift, restore)
+                    sql(drift)
+                    sql(install, success=False)
+                    sql(restore)
+                    leave_baseline()
+                    self.assertEqual(sql(install), "PILOT_ADMIN_LEAVE_INSTALL_PLAN_PASS")
+                    self.assertEqual(sql("select e.employee_code from public.at_memberships m join public.at_employees e on e.organization_id=m.organization_id and e.id=m.linked_employee_id where m.role='admin';"), code)
+                    self.assertNotEqual(sql(definitions), original_definitions)
+                    sql(install, success=False)
+                    # Fixture-only restoration; not a hosted recovery plan.
+                    original_statements = reviewed_definitions(BASELINE)
+                    sql("begin;\n" + "\n".join(original_statements[name][0].replace("create function", "create or replace function", 1) for name in FUNCTIONS)
+                        + "\nupdate public.at_memberships set linked_employee_id=null where role='admin';\ncommit;")
+                    leave_baseline()
                 self.assertEqual(sql(bound_rehearsal), "BOUND_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY|3")
                 gateway_baseline()
                 sql(bound_rehearsal.replace("c95134c9-07b1-4f9b-a263-554b7f95c763", "00000000-0000-4000-8000-000000000099"), success=False)
