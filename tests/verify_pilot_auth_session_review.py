@@ -113,7 +113,7 @@ class AuthSessionReviewTests(unittest.TestCase):
         self.send.assert_not_called()
 
 
-    def leave_verify(self, replies, *, confirm=True):
+    def leave_verify(self, replies, *, confirm=True, restored=True):
         import cloud_pilot_auth_leave_review as leave
         self.ref = leave.PROJECT_REF
         self.fixture.update(project_ref=self.ref, organization_id=leave.ORG,
@@ -123,7 +123,8 @@ class AuthSessionReviewTests(unittest.TestCase):
                             denied_employee_id=leave.CANDIDATES['PILOT-DENY'] if self.fixture['role'] == 'supervisor' else None)
         self.send.side_effect = replies
         leave.verify(self.fixture, self.ref, self.email, 'test-password',
-                     confirm_leave=lambda: confirm, send=self.send, fetch=self.fetch,
+                     confirm_leave=lambda: confirm, confirm_restored=lambda: restored,
+                     send=self.send, fetch=self.fetch,
                      read_review=self.read, verifier_factory=self.vfactory,
                      source_factory=self.source)
 
@@ -135,11 +136,18 @@ class AuthSessionReviewTests(unittest.TestCase):
             self.send.reset_mock()
             self.read.reset_mock()
             denial = (403, {'msg': leave.DENIAL})
-            self.leave_verify([self.token('one'), denial, denial, (204, None)])
+            self.verifier.side_effect = [self.claims, dict(self.claims, session_id=self.fixture['user_id'])]
+            self.leave_verify([self.token('one'), denial, denial, (204, None), self.token('three'), (204, None)])
             self.assertEqual([c.args[1] for c in self.send.call_args_list],
-                             [self.r.PASSWORD, self.r.REFRESH, self.r.PASSWORD, self.r.LOGOUT])
-            self.assertTrue(self.read.call_args_list[0].args[0]['membership_visible'])
-            self.assertFalse(self.read.call_args_list[1].args[0]['membership_visible'])
+                             [self.r.PASSWORD, self.r.REFRESH, self.r.PASSWORD, self.r.LOGOUT,
+                              self.r.PASSWORD, self.r.LOGOUT])
+            observations = [c.args[0] for c in self.read.call_args_list]
+            self.assertEqual([f['membership_visible'] for f in observations],
+                             [True, False, False, False, True])
+            self.assertEqual({f['denied_employee_id'] for f in observations[1:4]},
+                             {leave.CANDIDATES['PILOT-ALLOW'], leave.CANDIDATES['PILOT-DENY'],
+                              leave.SUPERVISOR_EMPLOYEE})
+            self.assertEqual(self.send.call_args_list[-1].kwargs['token'], 'abc.def.three')
 
     def test_leave_https_generic_error_not_success(self):
         with self.assertRaises(Exception):
@@ -154,6 +162,36 @@ class AuthSessionReviewTests(unittest.TestCase):
     def test_leave_https_cancelled_operator_step(self):
         with self.assertRaises(Exception):
             self.leave_verify([self.token('one'), (204, None)], confirm=False)
+        self.assertEqual([c.args[1] for c in self.send.call_args_list],
+                         [self.r.PASSWORD, self.r.LOGOUT])
+
+
+    def test_leave_https_cancelled_restoration_does_not_relogin(self):
+        import cloud_pilot_auth_leave_review as leave
+        denial = (403, {'msg': leave.DENIAL})
+        with self.assertRaises(Exception):
+            self.leave_verify([self.token('one'), denial, denial, (204, None)], restored=False)
+        self.assertEqual([c.args[1] for c in self.send.call_args_list],
+                         [self.r.PASSWORD, self.r.REFRESH, self.r.PASSWORD, self.r.LOGOUT])
+
+    def test_leave_https_restored_login_must_succeed(self):
+        import cloud_pilot_auth_leave_review as leave
+        denial = (403, {'msg': leave.DENIAL})
+        with self.assertRaises(Exception):
+            self.leave_verify([self.token('one'), denial, denial, (204, None), denial])
+        self.assertEqual(self.send.call_count, 5)
+
+    def test_leave_https_failed_cleanup_prevents_restored_login(self):
+        import cloud_pilot_auth_leave_review as leave
+        denial = (403, {'msg': leave.DENIAL})
+        with self.assertRaises(Exception):
+            self.leave_verify([self.token('one'), denial, denial, (403, {})])
+        self.assertEqual(self.send.call_count, 4)
+
+    def test_leave_https_any_primary_employee_leak_prevents_acceptance(self):
+        self.read.side_effect = [None, None, ValueError('unexpected visibility')]
+        with self.assertRaises(Exception):
+            self.leave_verify([self.token('one'), (204, None)])
         self.assertEqual([c.args[1] for c in self.send.call_args_list],
                          [self.r.PASSWORD, self.r.LOGOUT])
 
