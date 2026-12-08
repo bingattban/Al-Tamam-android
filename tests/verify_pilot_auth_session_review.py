@@ -113,5 +113,50 @@ class AuthSessionReviewTests(unittest.TestCase):
         self.send.assert_not_called()
 
 
+    def leave_verify(self, replies, *, confirm=True):
+        import cloud_pilot_auth_leave_review as leave
+        self.ref = leave.PROJECT_REF
+        self.fixture.update(project_ref=self.ref, organization_id=leave.ORG,
+                            foreign_organization_id=leave.FOREIGN_ORG,
+                            foreign_employee_id=leave.FOREIGN_EMPLOYEE,
+                            allowed_employee_id=leave.CANDIDATES['PILOT-ALLOW'],
+                            denied_employee_id=leave.CANDIDATES['PILOT-DENY'] if self.fixture['role'] == 'supervisor' else None)
+        self.send.side_effect = replies
+        leave.verify(self.fixture, self.ref, self.email, 'test-password',
+                     confirm_leave=lambda: confirm, send=self.send, fetch=self.fetch,
+                     read_review=self.read, verifier_factory=self.vfactory,
+                     source_factory=self.source)
+
+    def test_leave_https_for_both_roles(self):
+        import cloud_pilot_auth_leave_review as leave
+        for role in ('supervisor', 'admin'):
+            self.fixture['role'] = role
+            # Admin can see both employees before leave; fixture specifies one.
+            self.send.reset_mock()
+            self.read.reset_mock()
+            denial = (403, {'msg': leave.DENIAL})
+            self.leave_verify([self.token('one'), denial, denial, (204, None)])
+            self.assertEqual([c.args[1] for c in self.send.call_args_list],
+                             [self.r.PASSWORD, self.r.REFRESH, self.r.PASSWORD, self.r.LOGOUT])
+            self.assertTrue(self.read.call_args_list[0].args[0]['membership_visible'])
+            self.assertFalse(self.read.call_args_list[1].args[0]['membership_visible'])
+
+    def test_leave_https_generic_error_not_success(self):
+        with self.assertRaises(Exception):
+            self.leave_verify([self.token('one'), (403, {'msg': 'wrong password'}), (204, None)])
+        self.assertEqual(self.send.call_args_list[-1].args[1], self.r.LOGOUT)
+
+    def test_leave_https_unexpected_refresh_cleans_verified_session(self):
+        with self.assertRaises(Exception):
+            self.leave_verify([self.token('one'), self.token('two'), (204, None)])
+        self.assertEqual(self.send.call_args_list[-1].kwargs['token'], 'abc.def.two')
+
+    def test_leave_https_cancelled_operator_step(self):
+        with self.assertRaises(Exception):
+            self.leave_verify([self.token('one'), (204, None)], confirm=False)
+        self.assertEqual([c.args[1] for c in self.send.call_args_list],
+                         [self.r.PASSWORD, self.r.LOGOUT])
+
+
 if __name__ == '__main__':
     unittest.main()
