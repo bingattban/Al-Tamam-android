@@ -5,6 +5,9 @@ PILOT-DENY is only a temporary synthetic beneficiary, not the owner's account li
 """
 import argparse
 from pathlib import Path
+from uuid import UUID
+
+from cloud_pilot_admin_binding_review import CANDIDATES, selection_guard
 
 from cloud_pilot_bound_gateway_rehearsal import bound_guard, PROJECT_REF
 
@@ -57,6 +60,18 @@ insert into public.at_leave_permission_members values {members};
 
 
 def rehearsal_sql(project_ref):
+    """Preserve the fixed synthetic fixture rehearsal; not an approved selection."""
+    return _rehearsal_sql(project_ref, ADMIN_EMPLOYEE, "", "")
+
+
+def selected_rehearsal_sql(project_ref, admin_user_id, employee_code):
+    selection = selection_guard(project_ref, admin_user_id, employee_code)
+    actor = str(UUID(admin_user_id))
+    return _rehearsal_sql(project_ref, CANDIDATES[employee_code], selection,
+                          f"and user_id='{actor}'")
+
+
+def _rehearsal_sql(project_ref, admin_employee, selection, actor_predicate):
     if project_ref != PROJECT_REF:
         raise ValueError("Replacement staging project only")
     candidate = CANDIDATE.read_text(encoding="utf-8")
@@ -72,6 +87,7 @@ lock table public.at_organizations, public.at_shifts, public.at_employees,
     public.at_memberships, public.at_supervisor_scope, public.at_attendance,
     public.at_leave_permission_grants, public.at_leave_permission_members in share row exclusive mode;
 {bound_guard()}
+{selection}
 savepoint candidate_review;
 {candidate}
 do $actors$ begin
@@ -80,22 +96,23 @@ do $actors$ begin
 end $actors$;
 """ + probe("admin") + f"""
 do $bind$ begin
-    update public.at_memberships set linked_employee_id='{ADMIN_EMPLOYEE}'
-    where organization_id='{ORG}' and role='admin' and active and linked_employee_id is null;
+    update public.at_memberships set linked_employee_id='{admin_employee}'
+    where organization_id='{ORG}' and role='admin' and active and linked_employee_id is null {actor_predicate};
     if not found then raise exception 'temporary admin link missing'; end if;
 end $bind$;
 """ + probe("") + "".join((
-        leave_case("draft_case", "leave", 0, False, (ADMIN_EMPLOYEE, SUP_EMPLOYEE), ""),
-        leave_case("permission_case", "permission", 0, True, (ADMIN_EMPLOYEE, SUP_EMPLOYEE), ""),
-        leave_case("future_case", "leave", 1, True, (ADMIN_EMPLOYEE, SUP_EMPLOYEE), ""),
-        leave_case("past_case", "leave", -1, True, (ADMIN_EMPLOYEE, SUP_EMPLOYEE), ""),
-        leave_case("admin_case", "leave", 0, True, (ADMIN_EMPLOYEE,), "admin"),
+        leave_case("draft_case", "leave", 0, False, (admin_employee, SUP_EMPLOYEE), ""),
+        leave_case("permission_case", "permission", 0, True, (admin_employee, SUP_EMPLOYEE), ""),
+        leave_case("future_case", "leave", 1, True, (admin_employee, SUP_EMPLOYEE), ""),
+        leave_case("past_case", "leave", -1, True, (admin_employee, SUP_EMPLOYEE), ""),
+        leave_case("admin_case", "leave", 0, True, (admin_employee,), "admin"),
         leave_case("supervisor_case", "leave", 0, True, (SUP_EMPLOYEE,), "supervisor"),
-        leave_case("both_case", "leave", 0, True, (ADMIN_EMPLOYEE, SUP_EMPLOYEE), "admin,supervisor"),
+        leave_case("both_case", "leave", 0, True, (admin_employee, SUP_EMPLOYEE), "admin,supervisor"),
     )) + probe("") + f"""
 rollback to savepoint candidate_review;
 release savepoint candidate_review;
 {bound_guard()}
+{selection}
 select 'PILOT_ADMIN_LEAVE_REHEARSAL_PASS_ROLLBACK_ONLY' as status, 60 as checks;
 rollback;
 """
@@ -105,8 +122,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--staging-project-ref", required=True, choices=[PROJECT_REF])
     parser.add_argument("--confirm-rollback-only", required=True, action="store_true")
+    parser.add_argument("--admin-user-id")
+    parser.add_argument("--employee-code", choices=sorted(CANDIDATES))
     args = parser.parse_args()
-    print(rehearsal_sql(args.staging_project_ref), end="")
+    if (args.admin_user_id is None) != (args.employee_code is None):
+        parser.error("Both explicit selection arguments are required together")
+    try:
+        source = (rehearsal_sql(args.staging_project_ref) if args.admin_user_id is None
+                  else selected_rehearsal_sql(args.staging_project_ref, args.admin_user_id,
+                                              args.employee_code))
+    except ValueError as exc:
+        parser.error(str(exc))
+    print(source, end="")
 
 
 if __name__ == "__main__":
