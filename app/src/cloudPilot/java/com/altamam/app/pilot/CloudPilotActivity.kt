@@ -15,6 +15,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.altamam.app.R
 import com.altamam.app.security.CloudAuthAdapter
 import com.altamam.app.security.CloudAuthTransport
 import com.altamam.app.security.CloudProvisioningPolicy
@@ -34,6 +35,7 @@ class CloudPilotActivity : Activity() {
     private var busy = false
     private var foreground = false
     private lateinit var keyInput: EditText
+    private var embeddedKey = false
     private lateinit var username: EditText
     private lateinit var password: EditText
     private lateinit var roleChoice: Spinner
@@ -127,7 +129,20 @@ class CloudPilotActivity : Activity() {
         }
         label("اختبار اتصال التمام - Al-Tamamtest")
         label("للحسابات المصطنعة فقط. لا توجد مزامنة أو كتابة بيانات.")
-        keyInput = input("Publishable Key")
+        val bundled = getString(R.string.pilot_embedded_publishable_key)
+        embeddedKey = bundled != "manual"
+        if (embeddedKey && CloudServerConfig.validate(PROJECT_REF, bundled) == null) {
+            finish()
+            return
+        }
+        keyInput = input("Publishable Key").apply {
+            if (embeddedKey) {
+                setText(bundled)
+                visibility = View.GONE
+            }
+        }
+        if (embeddedKey) label("إعدادات الاتصال بالمشروع التجريبي مدمجة في النسخة.")
+        else label("نسخة اختبار بإعداد مفتاح الاتصال يدويًا.")
         username = input("اسم المستخدم التجريبي")
         label("الدور المتوقع للاختبار (لا يمنح صلاحية)")
         roleChoice = Spinner(this).apply {
@@ -196,7 +211,7 @@ class CloudPilotActivity : Activity() {
         revalidate.isEnabled = active && canOperate(Step.REVALIDATE)
         logout.isEnabled = active && canOperate(Step.LOGOUT)
         scope.isEnabled = active && canOperate(Step.SCOPE)
-        keyInput.isEnabled = login.isEnabled
+        keyInput.isEnabled = login.isEnabled && !embeddedKey
         username.isEnabled = login.isEnabled
         password.isEnabled = login.isEnabled
         roleChoice.isEnabled = login.isEnabled

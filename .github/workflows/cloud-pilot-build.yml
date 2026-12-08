@@ -12,6 +12,11 @@ on:
       - 'gradlew'
       - 'settings.gradle.kts'
   workflow_dispatch:
+    inputs:
+      require_embedded_config:
+        description: Require configured Supabase public settings (no manual fallback)
+        type: boolean
+        default: true
 permissions:
   contents: read
   actions: read
@@ -31,6 +36,10 @@ jobs:
       - name: Build and verify both isolated APK manifests
         id: pilot
         shell: bash
+        env:
+          ALTAMAM_PILOT_REQUIRE_CONFIG: ${{ github.event_name == 'workflow_dispatch' && inputs.require_embedded_config }}
+          ALTAMAM_PILOT_URL: ${{ vars.SUPABASE_URL }}
+          ALTAMAM_PILOT_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"

@@ -26,6 +26,53 @@ class CloudPilotBuild(unittest.TestCase):
         self.assertNotIn("android.permission.INTERNET", (ROOT / "app/src/main/AndroidManifest.xml").read_text())
         self.assertFalse((ROOT / "app/src/main/java/com/altamam/app/pilot/CloudPilotActivity.kt").exists())
 
+    def test_public_config_is_pilot_only(self):
+        gradle = (ROOT / "app/build.gradle.kts").read_text()
+        src = (ROOT / "app/src/cloudPilot/java/com/altamam/app/pilot/CloudPilotActivity.kt").read_text()
+        workflow = (ROOT / ".github/workflows/cloud-pilot-build.yml").read_text()
+        script = (ROOT / "tests/build_cloud_pilot.sh").read_text()
+        self.assertIn('if (cloudPilot) providers.environmentVariable("ALTAMAM_PILOT_URL")', gradle)
+        self.assertIn('if (cloudPilot) providers.environmentVariable("ALTAMAM_PILOT_PUBLISHABLE_KEY")', gradle)
+        self.assertIn('pilotUrl == "https://mdsgceocupnlqawyfael.supabase.co"', gradle)
+        self.assertIn('Regex("sb_publishable_[A-Za-z0-9_-]{16,256}").matches(pilotKey)', gradle)
+        self.assertIn('buildTypes.getByName("debug").resValue("string", "pilot_embedded_publishable_key", if (pilotConfigured) pilotKey else "manual")', gradle)
+        self.assertRegex(gradle, r'debug\s*\{\s*if \(acceptanceSandbox\) applicationIdSuffix = "\.acceptance"\s*\}')
+        self.assertIn('getString(R.string.pilot_embedded_publishable_key)', src)
+        self.assertIn('embeddedKey && CloudServerConfig.validate(PROJECT_REF, bundled) == null', src)
+        self.assertIn('keyInput.isEnabled = login.isEnabled && !embeddedKey', src)
+        self.assertIn('ALTAMAM_PILOT_URL: ${{ vars.SUPABASE_URL }}', workflow)
+        self.assertIn('ALTAMAM_PILOT_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}', workflow)
+        self.assertNotIn('secrets.', workflow)
+        self.assertIn('Normal acceptance APK includes pilot configuration', script)
+        self.assertIn('CLOUD_PILOT_EMBEDDED_PUBLIC_CONFIG_MATCH', script)
+
+    def test_required_config_does_not_fall_back_to_manual(self):
+        result = subprocess.run(["bash", str(ROOT / "tests/build_cloud_pilot.sh")],
+                                env={**os.environ, "ALTAMAM_PILOT_REQUIRE_CONFIG": "true",
+                                     "ALTAMAM_PILOT_URL": "", "ALTAMAM_PILOT_PUBLISHABLE_KEY": ""},
+                                capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Required Cloud Pilot public configuration is missing", result.stderr)
+        workflow = (ROOT / ".github/workflows/cloud-pilot-build.yml").read_text()
+        self.assertIn("require_embedded_config:", workflow)
+        self.assertIn("default: true", workflow)
+
+    def test_bad_public_config_rejected_before_build(self):
+        for url, key in (
+            ("https://mdsgceocupnlqawyfael.supabase.co", ""),
+            ("", "sb_publishable_" + "a"*32),
+            ("https://wrong.example", "sb_publishable_" + "a"*32),
+            ("https://mdsgceocupnlqawyfael.supabase.co", "sb_secret_" + "a"*32),
+        ):
+            result = subprocess.run(["bash", str(ROOT / "tests/build_cloud_pilot.sh")],
+                                    env={**os.environ, "ALTAMAM_PILOT_REQUIRE_CONFIG": "false", "ALTAMAM_PILOT_URL": url,
+                                         "ALTAMAM_PILOT_PUBLISHABLE_KEY": key},
+                                    capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Invalid Cloud Pilot public configuration", result.stderr)
+            if key:
+                self.assertNotIn(key, result.stderr)
+
     def test_overlay_replaces_local_startup_and_maintenance(self):
         root = ET.parse(ROOT / "app/src/cloudPilot/AndroidManifest.xml").getroot()
         self.assertEqual([node.get(ANDROID+"name") for node in root.findall("uses-permission")],

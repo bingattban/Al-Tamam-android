@@ -3,6 +3,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ ! -e release.properties && ! -L release.properties && "${ALTAMAM_SIGNED_RELEASE:-}" != true ]]
+# Never echo configuration values. Empty pair retains manual pilot only when allowed.
+if [[ "${ALTAMAM_PILOT_REQUIRE_CONFIG:-false}" == true &&
+      ( -z "${ALTAMAM_PILOT_URL:-}" || -z "${ALTAMAM_PILOT_PUBLISHABLE_KEY:-}" ) ]]; then
+    echo 'Required Cloud Pilot public configuration is missing; check repository Variables' >&2
+    exit 1
+fi
+if [[ -n "${ALTAMAM_PILOT_URL:-}" || -n "${ALTAMAM_PILOT_PUBLISHABLE_KEY:-}" ]]; then
+    if [[ "${ALTAMAM_PILOT_URL:-}" != "https://mdsgceocupnlqawyfael.supabase.co" ||
+          ! "${ALTAMAM_PILOT_PUBLISHABLE_KEY:-}" =~ ^sb_publishable_[A-Za-z0-9_-]{16,256}$ ]]; then
+        echo 'Invalid Cloud Pilot public configuration' >&2
+        exit 1
+    fi
+fi
 python3 tests/check_build_integrity.py wrapper
 # Record the actual checkout, not the PR head metadata (CI may build a merge ref).
 source_commit=$(git rev-parse --verify HEAD)
@@ -27,6 +40,11 @@ if grep -Fq 'android.permission.INTERNET' "$out/normal.txt" ||
     echo 'Normal acceptance APK includes pilot network surface' >&2
     exit 1
 fi
+"$aapt" dump resources "$normal" > "$out/normal-resources.txt"
+if grep -Fq 'pilot_embedded_publishable_key' "$out/normal-resources.txt"; then
+    echo 'Normal acceptance APK includes pilot configuration' >&2
+    exit 1
+fi
 bash gradlew "${args[@]}" -PacceptanceSandbox=true -PcloudPilot=true :app:lintDebug :app:assembleDebug
 [[ -f "$normal" ]]
 "$aapt" dump badging "$normal" > "$out/pilot.txt"
@@ -36,6 +54,14 @@ grep -F "launchable-activity: name='com.altamam.app.pilot.CloudPilotActivity'" "
 if grep -Fq "launchable-activity: name='com.altamam.app.ui.LoginActivity'" "$out/pilot.txt"; then
     echo 'Pilot unexpectedly exposes local sign-in' >&2
     exit 1
+fi
+"$aapt" dump resources "$normal" > "$out/pilot-resources.txt"
+grep -Fq 'pilot_embedded_publishable_key' "$out/pilot-resources.txt"
+if [[ -n "${ALTAMAM_PILOT_PUBLISHABLE_KEY:-}" ]]; then
+    grep -Fq -- "$ALTAMAM_PILOT_PUBLISHABLE_KEY" "$out/pilot-resources.txt"
+    echo 'CLOUD_PILOT_EMBEDDED_PUBLIC_CONFIG_MATCH'
+else
+    echo 'CLOUD_PILOT_MANUAL_CONFIG'
 fi
 # Output deliberately separate from normal signed/test APK publication.
 mkdir -p "$out/delivery"

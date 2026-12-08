@@ -47,6 +47,18 @@ if (cloudPilot) {
     }
 }
 
+// Only the isolated pilot may consume build-time public connection settings.
+// Reject partial configuration, other hosts and non-publishable credentials.
+val pilotUrl = if (cloudPilot) providers.environmentVariable("ALTAMAM_PILOT_URL").orNull.orEmpty() else ""
+val pilotKey = if (cloudPilot) providers.environmentVariable("ALTAMAM_PILOT_PUBLISHABLE_KEY").orNull.orEmpty() else ""
+val pilotConfigured = pilotUrl.isNotEmpty() || pilotKey.isNotEmpty()
+if (pilotConfigured) {
+    require(pilotUrl == "https://mdsgceocupnlqawyfael.supabase.co" &&
+        Regex("sb_publishable_[A-Za-z0-9_-]{16,256}").matches(pilotKey)) {
+        "Invalid Cloud Pilot public configuration"
+    }
+}
+
 android {
     if (cloudPilot) {
         sourceSets.getByName("debug").manifest.srcFile("src/cloudPilot/AndroidManifest.xml")
@@ -107,7 +119,13 @@ android {
         }
     }
 
+    // Separate the optional pilot resource from the application-ID isolation rule.
+    if (cloudPilot) {
+        buildTypes.getByName("debug").resValue("string", "pilot_embedded_publishable_key", if (pilotConfigured) pilotKey else "manual")
+    }
+
     buildFeatures {
+        if (cloudPilot) resValues = true
         viewBinding = true
         compose = true
         
