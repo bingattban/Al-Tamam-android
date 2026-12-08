@@ -423,6 +423,26 @@ rollback;
                     def still_installed():
                         self.assertEqual(sql(definitions), installed_defs)
                         self.assertEqual(sql("select jsonb_agg(to_jsonb(m) order by user_id)::text from public.at_memberships m;"), installed_members)
+                    # The gateway's original guard expects an unlinked admin; the combined
+                    # rehearsal must instead accept only the exact installed leave policy.
+                    from cloud_pilot_leave_gateway_rehearsal import rehearsal_sql as combined_rehearsal
+                    combined = combined_rehearsal(PROJECT_REF, admin_actor, code)
+                    self.assertTrue(combined.strip().endswith("rollback;"))
+                    self.assertNotRegex(combined.lower(), r"(?m)^\s*commit\b")
+                    def combined_restored():
+                        still_installed()
+                        self.assertEqual(sql("select count(*) from pg_roles where rolname in ('altamam_fence_gateway','altamam_fence_executor');"), "0")
+                        self.assertEqual(sql("select to_regnamespace('at_pilot_exec') is null;"), "t")
+                        self.assertEqual(sql("select prosecdef from pg_proc where oid='at_private.require_session_binding(uuid,uuid)'::regprocedure;"), "f")
+                        self.assertEqual(sql("select count(*) from at_private.attendance_operation_fences;"), "0")
+                    self.assertEqual(sql(combined), "PILOT_LEAVE_DISABLED_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY|18")
+                    combined_restored()
+                    sql(combined_rehearsal(PROJECT_REF, other_actor, code), success=False)
+                    combined_restored()
+                    sql(combined.replace("create schema at_pilot_exec;", "create schema at_pilot_exec; select 1/0;"), success=False)
+                    combined_restored()
+                    sql(combined.replace("drop schema at_pilot_exec restrict;", "select 1/0; drop schema at_pilot_exec restrict;"), success=False)
+                    combined_restored()
                     self.assertEqual(sql(recovery.replace("commit;", "rollback;")), "PILOT_ADMIN_LEAVE_RECOVERY_PLAN_PASS")
                     still_installed()
                     sql(recovery_plan(PROJECT_REF, other_actor, code), success=False)
@@ -437,6 +457,8 @@ rollback;
                     self.assertEqual(sql(recovery), "PILOT_ADMIN_LEAVE_RECOVERY_PLAN_PASS")
                     leave_baseline()
                     sql(recovery, success=False)
+                    leave_baseline()
+                    sql(combined, success=False)
                     leave_baseline()
                 self.assertEqual(sql(bound_rehearsal), "BOUND_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY|3")
                 gateway_baseline()
