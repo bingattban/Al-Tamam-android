@@ -109,9 +109,6 @@ android {
     buildTypes {
         debug {
             if (acceptanceSandbox) applicationIdSuffix = ".acceptance"
-            if (cloudPilot) {
-                resValue("string", "pilot_embedded_publishable_key", if (pilotConfigured) pilotKey else "manual")
-            }
         }
         release {
             if (hasValidSigningProps) {
@@ -120,6 +117,11 @@ android {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+    }
+
+    // Separate the optional pilot resource from the application-ID isolation rule.
+    if (cloudPilot) {
+        buildTypes.getByName("debug").resValue("string", "pilot_embedded_publishable_key", if (pilotConfigured) pilotKey else "manual")
     }
 
     buildFeatures {

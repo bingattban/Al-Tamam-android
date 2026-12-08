@@ -3,7 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ ! -e release.properties && ! -L release.properties && "${ALTAMAM_SIGNED_RELEASE:-}" != true ]]
-# Never echo configuration values. Empty pair retains the existing manual pilot.
+# Never echo configuration values. Empty pair retains manual pilot only when allowed.
+if [[ "${ALTAMAM_PILOT_REQUIRE_CONFIG:-false}" == true &&
+      ( -z "${ALTAMAM_PILOT_URL:-}" || -z "${ALTAMAM_PILOT_PUBLISHABLE_KEY:-}" ) ]]; then
+    echo 'Required Cloud Pilot public configuration is missing; check repository Variables' >&2
+    exit 1
+fi
 if [[ -n "${ALTAMAM_PILOT_URL:-}" || -n "${ALTAMAM_PILOT_PUBLISHABLE_KEY:-}" ]]; then
     if [[ "${ALTAMAM_PILOT_URL:-}" != "https://mdsgceocupnlqawyfael.supabase.co" ||
           ! "${ALTAMAM_PILOT_PUBLISHABLE_KEY:-}" =~ ^sb_publishable_[A-Za-z0-9_-]{16,256}$ ]]; then
