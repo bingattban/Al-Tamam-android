@@ -1,7 +1,7 @@
 """Interactive, synthetic-only HTTPS acceptance of the expanded leave policy.
 
-Creates one baseline session, then asks the operator to apply a separately
-approved leave scenario. Never writes application data or configures Auth.
+Creates baseline and restored test sessions, and asks the operator to apply
+and restore a separately approved leave scenario. Never writes application data or configures Auth.
 Use only on the exact replacement staging project and with an external timeout.
 """
 import argparse
@@ -22,6 +22,7 @@ from jwt_verifier import RotatingJwtVerifier
 DENIAL = 'الحساب غير مؤهل للدخول: تحقق من الإجازة المعتمدة وربط الفرد'
 FOREIGN_ORG = 'e429d37c-7fa6-4eef-9ef7-4ce7c62b01e8'
 FOREIGN_EMPLOYEE = 'c95134c9-07b1-4f9b-a263-554b7f95c763'
+SUPERVISOR_EMPLOYEE = 'c819ef6c-3d26-4ceb-9a40-5d1c3cb1611f'
 
 
 def validate_fixture(fixture, project_ref, email, password):
@@ -43,7 +44,7 @@ def denied(reply):
             and not any(field in body for field in ('access_token', 'refresh_token', 'session')))
 
 
-def verify(fixture, project_ref, email, password, *, confirm_leave,
+def verify(fixture, project_ref, email, password, *, confirm_leave, confirm_restored,
            send=post, fetch=get_json, read_review=review_reads,
            verifier_factory=RotatingJwtVerifier, source_factory=HttpsJwksSource):
     validate_fixture(fixture, project_ref, email, password)
@@ -84,12 +85,20 @@ def verify(fixture, project_ref, email, password, *, confirm_leave,
         identity(fetch(host, '/auth/v1/user', key=key, token=access), fixture['user_id'], email)
         read_review(fixture, project_ref, access)
         require(confirm_leave() is True)
-        blocked = dict(fixture, membership_visible=False, allowed_employee_id=None,
-                       denied_employee_id=fixture['allowed_employee_id'])
-        # The old JWT is still cryptographically valid; RLS must hide rows.
-        read_review(blocked, project_ref, access)
+        # The old JWT must not expose any of the three synthetic primary employees.
+        for employee in (CANDIDATES['PILOT-ALLOW'], CANDIDATES['PILOT-DENY'], SUPERVISOR_EMPLOYEE):
+            blocked = dict(fixture, membership_visible=False, allowed_employee_id=None,
+                           denied_employee_id=employee)
+            read_review(blocked, project_ref, access)
         require_denial(send(host, REFRESH, key=key, fields={'refresh_token': refresh}))
         require_denial(send(host, PASSWORD, key=key, fields=fields))
+        # Close the original verified session before testing a fresh login.
+        cleanup()
+        require(confirm_restored() is True)
+        restored_access, _, restored_sid = accept(send(host, PASSWORD, key=key, fields=fields))
+        require(restored_sid != sid)
+        identity(fetch(host, '/auth/v1/user', key=key, token=restored_access), fixture['user_id'], email)
+        read_review(fixture, project_ref, restored_access)
     finally:
         cleanup()
 
@@ -107,11 +116,14 @@ def main(argv=None):
         password = getpass.getpass('Synthetic account password: ')
         def confirm():
             return input('After independently verifying approved leave is active for this account, type LEAVE: ') == 'LEAVE'
-        verify(fixture, args.staging_project_ref, email, password, confirm_leave=confirm)
+        def confirm_restored():
+            return input('After independently verifying the approved leave fixture has been restored, type RESTORED: ') == 'RESTORED'
+        verify(fixture, args.staging_project_ref, email, password,
+               confirm_leave=confirm, confirm_restored=confirm_restored)
     except (Exception, KeyboardInterrupt):
         print('PILOT_LEAVE_HTTPS_REJECTED; REVIEW_SESSION_CLEANUP_AND_RESTORE_APPROVED_FIXTURE')
         return 1
-    print('PILOT_LEAVE_HTTPS_MATCH; RESTORE_APPROVED_FIXTURE; POST_LEAVE_LOGIN_AND_OTHER_ROLES_NOT_VERIFIED')
+    print('PILOT_LEAVE_HTTPS_MATCH; POST_LEAVE_LOGIN_MATCH; OTHER_ROLES_AND_DATABASE_RESTORATION_NOT_INDEPENDENTLY_VERIFIED')
     return 0
 
 
