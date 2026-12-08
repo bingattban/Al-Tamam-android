@@ -379,6 +379,13 @@ rollback;
                 sql(leave_rehearsal.replace("c95134c9-07b1-4f9b-a263-554b7f95c763", "00000000-0000-4000-8000-000000000099"), success=False)
                 leave_baseline()
                 # Candidate installation is exercised permanently only in this disposable DB.
+                from cloud_pilot_admin_leave_recovery_plan import recovery_plan
+                with self.assertRaises(ValueError):
+                    recovery_plan("wrong-project", admin_actor, "PILOT-ALLOW")
+                with self.assertRaises(ValueError):
+                    recovery_plan(PROJECT_REF, admin_actor, "PILOT-SUP")
+                with self.assertRaises(ValueError):
+                    recovery_plan(PROJECT_REF, "invalid-uuid", "PILOT-ALLOW")
                 from cloud_pilot_admin_leave_install_plan import install_plan, definitions as reviewed_definitions, BASELINE, FUNCTIONS
                 with self.assertRaises(ValueError):
                     install_plan("wrong-project", admin_actor, "PILOT-ALLOW")
@@ -408,10 +415,28 @@ rollback;
                     self.assertEqual(sql("select e.employee_code from public.at_memberships m join public.at_employees e on e.organization_id=m.organization_id and e.id=m.linked_employee_id where m.role='admin';"), code)
                     self.assertNotEqual(sql(definitions), original_definitions)
                     sql(install, success=False)
-                    # Fixture-only restoration; not a hosted recovery plan.
-                    original_statements = reviewed_definitions(BASELINE)
-                    sql("begin;\n" + "\n".join(original_statements[name][0].replace("create function", "create or replace function", 1) for name in FUNCTIONS)
-                        + "\nupdate public.at_memberships set linked_employee_id=null where role='admin';\ncommit;")
+                    # Recover the exact committed disposable fixture; refuse drift and wrong selection.
+                    recovery = recovery_plan(PROJECT_REF, admin_actor, code)
+                    self.assertTrue(recovery.strip().endswith("commit;"))
+                    installed_defs = sql(definitions)
+                    installed_members = sql("select jsonb_agg(to_jsonb(m) order by user_id)::text from public.at_memberships m;")
+                    def still_installed():
+                        self.assertEqual(sql(definitions), installed_defs)
+                        self.assertEqual(sql("select jsonb_agg(to_jsonb(m) order by user_id)::text from public.at_memberships m;"), installed_members)
+                    self.assertEqual(sql(recovery.replace("commit;", "rollback;")), "PILOT_ADMIN_LEAVE_RECOVERY_PLAN_PASS")
+                    still_installed()
+                    sql(recovery_plan(PROJECT_REF, other_actor, code), success=False)
+                    still_installed()
+                    wrong_code = "PILOT-DENY" if code == "PILOT-ALLOW" else "PILOT-ALLOW"
+                    sql(recovery_plan(PROJECT_REF, admin_actor, wrong_code), success=False)
+                    still_installed()
+                    sql(recovery.replace("select 'PILOT_ADMIN_LEAVE_RECOVERY_PLAN_PASS'", "select 1/0; select 'PILOT_ADMIN_LEAVE_RECOVERY_PLAN_PASS'"), success=False)
+                    still_installed()
+                    sql(recovery.replace("c95134c9-07b1-4f9b-a263-554b7f95c763", "00000000-0000-4000-8000-000000000099"), success=False)
+                    still_installed()
+                    self.assertEqual(sql(recovery), "PILOT_ADMIN_LEAVE_RECOVERY_PLAN_PASS")
+                    leave_baseline()
+                    sql(recovery, success=False)
                     leave_baseline()
                 self.assertEqual(sql(bound_rehearsal), "BOUND_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY|3")
                 gateway_baseline()
