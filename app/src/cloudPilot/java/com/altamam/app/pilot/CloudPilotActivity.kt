@@ -41,15 +41,17 @@ class CloudPilotActivity : Activity() {
     private lateinit var roleChoice: Spinner
     private lateinit var status: TextView
     private lateinit var checklist: TextView
+    private lateinit var rosterRows: TextView
     private enum class Step(val label: String) {
         LOGIN("الدخول والعضوية"), REFRESH("تجديد الجلسة"), REVALIDATE("إعادة التحقق بعد التجديد"),
-        SCOPE("القراءة وعزل المؤسسات بعد التجديد"), LOGOUT("الخروج المقبول من السيرفر")
+        SCOPE("القراءة وعزل المؤسسات بعد التجديد"), ROSTER("قائمة الأفراد من السيرفر"), LOGOUT("الخروج المقبول من السيرفر")
     }
     private val passed = mutableSetOf<Step>()
     private var checklistRole: CloudSessionPreflight.MembershipRole? = null
 
     private fun resetChecklist(role: CloudSessionPreflight.MembershipRole? = null) {
         passed.clear()
+        if (::rosterRows.isInitialized) rosterRows.text = ""
         checklistRole = role
         renderChecklist()
     }
@@ -60,13 +62,16 @@ class CloudPilotActivity : Activity() {
             Step.REFRESH -> if (Step.LOGIN in passed) {
                 passed.remove(Step.REVALIDATE)
                 passed.remove(Step.SCOPE)
+                passed.remove(Step.ROSTER)
                 passed.add(step)
             }
             Step.REVALIDATE -> if (Step.REFRESH in passed) {
                 passed.remove(Step.SCOPE)
+                passed.remove(Step.ROSTER)
                 passed.add(step)
             }
-            Step.SCOPE -> if (Step.REVALIDATE in passed) passed.add(step)
+            Step.SCOPE -> if (Step.REVALIDATE in passed) { passed.remove(Step.ROSTER); passed.add(step) }
+            Step.ROSTER -> if (Step.SCOPE in passed) passed.add(step)
             Step.LOGOUT -> if (Step.LOGIN in passed) passed.add(step)
         }
         renderChecklist()
@@ -92,6 +97,7 @@ class CloudPilotActivity : Activity() {
     private lateinit var revalidate: Button
     private lateinit var logout: Button
     private lateinit var scope: Button
+    private lateinit var roster: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -161,9 +167,14 @@ class CloudPilotActivity : Activity() {
                 ORGANIZATION_ID, ALLOWED_EMPLOYEE_ID, RESTRICTED_EMPLOYEE_ID,
                 FOREIGN_ORGANIZATION_ID, FOREIGN_EMPLOYEE_ID, role)) }
         }
+        roster = action("عرض قائمة الأفراد من السيرفر") {
+            val role = expectedRole
+            if (role != null) operate(Step.ROSTER) { it.readActiveRoster(ORGANIZATION_ID, role) }
+        }
+        rosterRows = label("").apply { isSaveEnabled = false }
         logout = action("تسجيل الخروج") { operate(Step.LOGOUT) { it.logout() } }
         status = label("لم يتم الاتصال بعد")
-        label("ترتيب القبول: الدخول ← التجديد ← إعادة التحقق ← اختبار النطاق ← الخروج")
+        label("ترتيب القبول: الدخول ← التجديد ← إعادة التحقق ← اختبار النطاق ← قائمة الأفراد ← الخروج")
         checklist = label("").apply { isSaveEnabled = false }
         resetChecklist()
         setContentView(ScrollView(this).apply { addView(layout) })
@@ -201,6 +212,7 @@ class CloudPilotActivity : Activity() {
         Step.REFRESH -> Step.LOGIN in passed
         Step.REVALIDATE -> Step.REFRESH in passed
         Step.SCOPE -> Step.REVALIDATE in passed
+        Step.ROSTER -> Step.SCOPE in passed
         Step.LOGOUT -> true // A tester may always end an active session early.
     }
 
@@ -211,6 +223,7 @@ class CloudPilotActivity : Activity() {
         revalidate.isEnabled = active && canOperate(Step.REVALIDATE)
         logout.isEnabled = active && canOperate(Step.LOGOUT)
         scope.isEnabled = active && canOperate(Step.SCOPE)
+        roster.isEnabled = active && canOperate(Step.ROSTER)
         keyInput.isEnabled = login.isEnabled && !embeddedKey
         username.isEnabled = login.isEnabled
         password.isEnabled = login.isEnabled
@@ -255,6 +268,7 @@ class CloudPilotActivity : Activity() {
 
     private fun submit(current: CloudAuthAdapter, step: Step, action: (CloudAuthAdapter) -> CloudAuthAdapter.Result) {
         busy = true
+        rosterRows.text = ""
         status.text = "جارٍ التحقق عبر HTTPS..."
         updateButtons()
         val ticket = generation
@@ -288,6 +302,23 @@ class CloudPilotActivity : Activity() {
                             discard(current)
                             resetChecklist()
                             status.text = "رفض: نتيجة اختبار النطاق غير مطابقة."
+                        }
+                    }
+                    is CloudAuthAdapter.Result.RosterObserved -> {
+                        val expected = if (expectedRole == CloudSessionPreflight.MembershipRole.SUPERVISOR)
+                            setOf(ALLOWED_EMPLOYEE_ID) else setOf(ALLOWED_EMPLOYEE_ID, RESTRICTED_EMPLOYEE_ID, SUPERVISOR_EMPLOYEE_ID)
+                        if (result.organizationId == ORGANIZATION_ID && result.role == expectedRole &&
+                            step == Step.ROSTER && result.employees.map { it.id }.toSet() == expected &&
+                            result.employees.size == expected.size) {
+                            markStep(step)
+                            rosterRows.text = result.employees.sortedBy { it.employeeCode }.joinToString("\n") {
+                                it.employeeCode + " — " + it.fullName + " — " + it.rank
+                            }
+                            status.text = "نجح: قائمة الأفراد (" + result.employees.size + ")"
+                        } else {
+                            discard(current)
+                            resetChecklist()
+                            status.text = "رفض: قائمة الأفراد غير مطابقة للنطاق التجريبي."
                         }
                     }
                     CloudAuthAdapter.Result.RemoteLogoutAccepted -> {
@@ -329,6 +360,7 @@ class CloudPilotActivity : Activity() {
         // Synthetic staging identifiers independently read from the verified fixture.
         val ALLOWED_EMPLOYEE_ID: UUID = UUID.fromString("1d716dd8-65d1-4f1d-a1a3-c0d2e5fc1d19")
         val RESTRICTED_EMPLOYEE_ID: UUID = UUID.fromString("3f8203fc-d892-4898-88a9-d4cb829323fc")
+        val SUPERVISOR_EMPLOYEE_ID: UUID = UUID.fromString("c819ef6c-3d26-4ceb-9a40-5d1c3cb1611f")
         val FOREIGN_ORGANIZATION_ID: UUID = UUID.fromString("e429d37c-7fa6-4eef-9ef7-4ce7c62b01e8")
         val FOREIGN_EMPLOYEE_ID: UUID = UUID.fromString("c95134c9-07b1-4f9b-a263-554b7f95c763")
     }

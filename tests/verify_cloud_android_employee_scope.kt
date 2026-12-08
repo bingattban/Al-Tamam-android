@@ -137,5 +137,52 @@ fun main() {
         reject(a.verifyEmployeeScope(fixture()), A.Failure.NO_SESSION)
         check(requests.isEmpty())
     }
+    test("bounded roster GET and exact row parsing") {
+        val r = config.activeRosterRequest(org, "abc.def.ghi")!!
+        check(r.method == "GET" && !r.needsBody && !r.followRedirects)
+        check(r.url.endsWith("&organization_id=eq.$org&active=eq.true&order=id.asc&limit=201"))
+        check(config.activeRosterRequest(id(0), "abc.def.ghi") == null)
+        check(config.activeRosterRequest(org, "bad") == null)
+        val row = """{"organization_id":"$org","id":"$allowed","employee_code":"101","full_name":"أحمد","rank":"TEST","shift_id":"$restricted","active":true}"""
+        check(S.parseActiveRoster("[$row]".toByteArray(), org)?.single()?.fullName == "أحمد")
+        check(S.parseActiveRoster("[]".toByteArray(), org)?.isEmpty() == true)
+        for (bad in listOf("[$row,$row]", "[$row]".replace(org.toString(), foreign.toString()),
+            "[$row]".replace("true","false"), "[$row]".replace("101",""),
+            "[$row] trailing", "[$row]".replace("\"rank\":\"TEST\",",""))) {
+            check(S.parseActiveRoster(bad.toByteArray(), org) == null)
+        }
+        val overflow = (1..201).joinToString(",", "[", "]") { index ->
+            row.replace(allowed.toString(), id(1000L + index).toString()).replace("\"101\"", "\"$index\"")
+        }
+        check(S.parseActiveRoster(overflow.toByteArray(), org) == null)
+    }
+    test("roster bound to fresh membership and clears rejected data") {
+        val row = """[{"organization_id":"$org","id":"$allowed","employee_code":"101","full_name":"أحمد","rank":"TEST","shift_id":"$restricted","active":true}]"""
+        for (role in S.MembershipRole.entries) {
+            setup(role)
+            val buffers = mutableListOf<ByteArray>()
+            handler = { req, body ->
+                check(body == null && req.method == "GET" && a.confirmedUser() == null)
+                val value = if (req.url.contains("order=id.asc")) row else good(req, role)
+                val bytes = value.toByteArray(); buffers += bytes; T.Result.Reply(200, bytes)
+            }
+            val result = a.readActiveRoster(org, role)
+            check(result is A.Result.RosterObserved && result.role == role && result.employees.single().id == allowed)
+            check(requests.size == 4 && buffers.all { it.all { b -> b == 0.toByte() } })
+            check(!result.toString().contains("أحمد") && a.confirmedUser() == user)
+        }
+        setup()
+        handler = { req, _ -> reply(if (requests.size == 4) membership("admin") else if (requests.size == 3) row else good(req, S.MembershipRole.SUPERVISOR)) }
+        reject(a.readActiveRoster(org, S.MembershipRole.SUPERVISOR), A.Failure.MEMBERSHIP_REJECTED)
+        setup()
+        handler = { req, _ -> if (requests.size == 3) T.Result.Rejected(T.Failure.NETWORK) else reply(good(req, S.MembershipRole.SUPERVISOR)) }
+        reject(a.readActiveRoster(org, S.MembershipRole.SUPERVISOR), A.Failure.TRANSPORT)
+        setup()
+        handler = { req, _ -> if (requests.size == 3) { a.clear(); reply(row) } else reply(good(req, S.MembershipRole.SUPERVISOR)) }
+        reject(a.readActiveRoster(org, S.MembershipRole.SUPERVISOR), A.Failure.CANCELLED)
+        setup(bound = false)
+        reject(a.readActiveRoster(org, S.MembershipRole.SUPERVISOR), A.Failure.MEMBERSHIP_REJECTED)
+        check(requests.isEmpty())
+    }
     println("PASS cloud employee RLS acceptance: $n cases")
 }
