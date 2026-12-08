@@ -14,19 +14,14 @@ CANDIDATES = {
 }
 
 
-def review_sql(project_ref, admin_user_id, employee_code):
+def selection_guard(project_ref, admin_user_id, employee_code):
     if project_ref != PROJECT_REF:
         raise ValueError("Replacement staging project only")
     if employee_code not in CANDIDATES:
         raise ValueError("Select an explicit eligible synthetic employee")
     actor = str(UUID(admin_user_id))
     employee = CANDIDATES[employee_code]
-    return f"""-- REVIEW ONLY: {PROJECT_REF}.supabase.co
--- Independently verify the project and operator-approved account and employee.
--- No binding, session changes, Auth configuration or policy installation.
-begin transaction isolation level repeatable read read only;
-set local statement_timeout='30s';
-{bound_guard()}
+    return f"""
 do $selection$ begin
     if (select count(*) from public.at_memberships
         where organization_id='{ORG}' and role='admin' and active
@@ -39,6 +34,18 @@ do $selection$ begin
         raise exception 'explicit pilot admin selection mismatch' using errcode='42501';
     end if;
 end $selection$;
+"""
+
+
+def review_sql(project_ref, admin_user_id, employee_code):
+    selection = selection_guard(project_ref, admin_user_id, employee_code)
+    return f"""-- REVIEW ONLY: {PROJECT_REF}.supabase.co
+-- Independently verify the project and operator-approved account and employee.
+-- No binding, session changes, Auth configuration or policy installation.
+begin transaction isolation level repeatable read read only;
+set local statement_timeout='30s';
+{bound_guard()}
+{selection}
 select 'PILOT_ADMIN_SELECTION_REVIEW_ONLY' as status, '{employee_code}' as employee_code;
 rollback;
 """

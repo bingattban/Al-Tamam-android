@@ -351,6 +351,27 @@ rollback;
                     # Drift only in the selection guard, not the shared fixture guard.
                     sql(selection.replace("and employee_code='" + code + "'", "and employee_code='PILOT-FOREIGN'"), success=False)
                     leave_baseline()
+                # Exercise the exact reviewed selection under the temporary policy;
+                # both candidate employees must pass and restore the original fixture.
+                from cloud_pilot_admin_leave_rehearsal import selected_rehearsal_sql
+                with self.assertRaises(ValueError):
+                    selected_rehearsal_sql(PROJECT_REF, admin_actor, "PILOT-SUP")
+                with self.assertRaises(ValueError):
+                    selected_rehearsal_sql(PROJECT_REF, "invalid-uuid", "PILOT-ALLOW")
+                with self.assertRaises(ValueError):
+                    selected_rehearsal_sql("wrong-project", admin_actor, "PILOT-ALLOW")
+                for code in ("PILOT-ALLOW", "PILOT-DENY"):
+                    selected = selected_rehearsal_sql(PROJECT_REF, admin_actor, code)
+                    self.assertTrue(selected.strip().endswith("rollback;"))
+                    self.assertNotRegex(selected.lower(), r"(?m)^\s*commit\b")
+                    self.assertEqual(sql(selected), "PILOT_ADMIN_LEAVE_REHEARSAL_PASS_ROLLBACK_ONLY|60")
+                    leave_baseline()
+                    sql(selected_rehearsal_sql(PROJECT_REF, other_actor, code), success=False)
+                    leave_baseline()
+                    sql(selected.replace("savepoint both_case;", "select 1/0; savepoint both_case;"), success=False)
+                    leave_baseline()
+                    sql(selected.replace("and employee_code='" + code + "'", "and employee_code='PILOT-FOREIGN'"), success=False)
+                    leave_baseline()
                 self.assertEqual(sql(leave_rehearsal), "PILOT_ADMIN_LEAVE_REHEARSAL_PASS_ROLLBACK_ONLY|60")
                 leave_baseline()
                 sql(leave_rehearsal.replace("savepoint admin_case;", "select 1/0; savepoint admin_case;"), success=False)
