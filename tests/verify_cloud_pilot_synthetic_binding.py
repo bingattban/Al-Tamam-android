@@ -394,12 +394,31 @@ rollback;
                 with self.assertRaises(ValueError):
                     install_plan(PROJECT_REF, "invalid-uuid", "PILOT-ALLOW")
                 from cloud_pilot_installed_leave_review import review_sql as installed_review
+                from cloud_pilot_managed_leave_review import managed_sql, OPERATIONS, OWNER_GUARD
+                for operation, (_, count, status, terminal) in OPERATIONS.items():
+                    source = managed_sql(operation, PROJECT_REF, admin_actor, "PILOT-ALLOW")
+                    self.assertTrue(source.strip().endswith(terminal))
+                    self.assertEqual(source.count(OWNER_GUARD), count)
+                    self.assertNotIn("set local role supabase_auth_admin;", source)
+                    self.assertIn("'" + status + "_OWNER_ONLY'", source)
+                    with self.assertRaises(ValueError):
+                        managed_sql(operation, "wrong-project", admin_actor, "PILOT-ALLOW")
+                with self.assertRaises(ValueError):
+                    managed_sql("unknown", PROJECT_REF, admin_actor, "PILOT-ALLOW")
                 for code in ("PILOT-ALLOW", "PILOT-DENY"):
                     review = installed_review(PROJECT_REF, admin_actor, code)
                     self.assertIn("repeatable read read only", review)
                     self.assertTrue(review.strip().endswith("rollback;"))
                     self.assertNotRegex(review.lower(), r"(?m)^\s*(?:commit|insert|update|delete|create|alter|drop|grant|revoke)\b")
                     sql(review, success=False)
+                    leave_baseline()
+                    def managed(operation):
+                        return managed_sql(operation, PROJECT_REF, admin_actor, code)
+                    self.assertEqual(sql(managed("rehearse-leave")),
+                                     "PILOT_ADMIN_LEAVE_REHEARSAL_PASS_ROLLBACK_ONLY_OWNER_ONLY|60")
+                    leave_baseline()
+                    self.assertEqual(sql(managed("install-leave").replace("commit;", "rollback;")),
+                                     "PILOT_ADMIN_LEAVE_INSTALL_PLAN_PASS_OWNER_ONLY")
                     leave_baseline()
                     install = install_plan(PROJECT_REF, admin_actor, code)
                     self.assertTrue(install.strip().endswith("commit;"))
@@ -430,6 +449,16 @@ rollback;
                     def still_installed():
                         self.assertEqual(sql(definitions), installed_defs)
                         self.assertEqual(sql("select jsonb_agg(to_jsonb(m) order by user_id)::text from public.at_memberships m;"), installed_members)
+                    self.assertEqual(sql(managed("review-leave")), "PILOT_INSTALLED_LEAVE_REVIEW_PASS_ONLY_OWNER_ONLY|6")
+                    self.assertEqual(sql(managed("recover-leave").replace("commit;", "rollback;")),
+                                     "PILOT_ADMIN_LEAVE_RECOVERY_PLAN_PASS_OWNER_ONLY")
+                    still_installed()
+                    sql("grant execute on function at_access.block_supervisor_leave_token(jsonb) to authenticated;")
+                    sql(managed("review-leave"), success=False)
+                    # Exercise the owner guard independently of the preflight.
+                    sql(OWNER_GUARD, success=False)
+                    sql("revoke execute on function at_access.block_supervisor_leave_token(jsonb) from authenticated;")
+                    still_installed()
                     # Independently review installed state and reject actual metadata drift.
                     self.assertEqual(sql(review), "PILOT_INSTALLED_LEAVE_REVIEW_PASS_ONLY|6")
                     still_installed()
@@ -463,6 +492,11 @@ rollback;
                         self.assertEqual(sql("select to_regnamespace('at_pilot_exec') is null;"), "t")
                         self.assertEqual(sql("select prosecdef from pg_proc where oid='at_private.require_session_binding(uuid,uuid)'::regprocedure;"), "f")
                         self.assertEqual(sql("select count(*) from at_private.attendance_operation_fences;"), "0")
+                    self.assertEqual(sql(managed("rehearse-gateway")), "PILOT_LEAVE_DISABLED_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY_OWNER_ONLY|18")
+                    combined_restored()
+                    self.assertEqual(sql(managed("install-disabled-gateway").replace("commit;", "rollback;")),
+                                     "PILOT_LEAVE_GATEWAY_INSTALL_PLAN_PASS_OWNER_ONLY")
+                    combined_restored()
                     self.assertEqual(sql(combined), "PILOT_LEAVE_DISABLED_GATEWAY_REHEARSAL_PASS_ROLLBACK_ONLY|18")
                     combined_restored()
                     sql(combined_rehearsal(PROJECT_REF, other_actor, code), success=False)
@@ -487,6 +521,9 @@ rollback;
                         self.assertEqual(sql("select count(*) from pg_roles where rolname in ('altamam_fence_gateway','altamam_fence_executor') and not rolcanlogin;"), "2")
                         self.assertEqual(sql("select count(*) from pg_authid where rolname in ('altamam_fence_gateway','altamam_fence_executor') and rolpassword is null;"), "2")
                         self.assertEqual(sql("select count(*) from at_private.attendance_operation_fences;"), "0")
+                    gateway_still_disabled()
+                    self.assertEqual(sql(managed("recover-disabled-gateway").replace("commit;", "rollback;")),
+                                     "PILOT_LEAVE_GATEWAY_RECOVERY_PLAN_PASS_OWNER_ONLY")
                     gateway_still_disabled()
                     sql(review, success=False)
                     gateway_still_disabled()
