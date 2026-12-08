@@ -393,7 +393,14 @@ rollback;
                     install_plan(PROJECT_REF, admin_actor, "PILOT-SUP")
                 with self.assertRaises(ValueError):
                     install_plan(PROJECT_REF, "invalid-uuid", "PILOT-ALLOW")
+                from cloud_pilot_installed_leave_review import review_sql as installed_review
                 for code in ("PILOT-ALLOW", "PILOT-DENY"):
+                    review = installed_review(PROJECT_REF, admin_actor, code)
+                    self.assertIn("repeatable read read only", review)
+                    self.assertTrue(review.strip().endswith("rollback;"))
+                    self.assertNotRegex(review.lower(), r"(?m)^\s*(?:commit|insert|update|delete|create|alter|drop|grant|revoke)\b")
+                    sql(review, success=False)
+                    leave_baseline()
                     install = install_plan(PROJECT_REF, admin_actor, code)
                     self.assertTrue(install.strip().endswith("commit;"))
                     self.assertEqual(sql(install.replace("commit;", "rollback;")), "PILOT_ADMIN_LEAVE_INSTALL_PLAN_PASS")
@@ -423,6 +430,27 @@ rollback;
                     def still_installed():
                         self.assertEqual(sql(definitions), installed_defs)
                         self.assertEqual(sql("select jsonb_agg(to_jsonb(m) order by user_id)::text from public.at_memberships m;"), installed_members)
+                    # Independently review installed state and reject actual metadata drift.
+                    self.assertEqual(sql(review), "PILOT_INSTALLED_LEAVE_REVIEW_PASS_ONLY|6")
+                    still_installed()
+                    sql(installed_review(PROJECT_REF, other_actor, code), success=False)
+                    still_installed()
+                    wrong = "PILOT-DENY" if code == "PILOT-ALLOW" else "PILOT-ALLOW"
+                    sql(installed_review(PROJECT_REF, admin_actor, wrong), success=False)
+                    still_installed()
+                    for change, undo in (
+                        ("alter function at_access.active_membership(uuid) security invoker;",
+                         "alter function at_access.active_membership(uuid) security definer;"),
+                        ("alter function at_access.active_membership(uuid) volatile;",
+                         "alter function at_access.active_membership(uuid) stable;"),
+                        ("grant execute on function at_private.require_active_role(uuid,uuid,uuid) to authenticated;",
+                         "revoke execute on function at_private.require_active_role(uuid,uuid,uuid) from authenticated;"),
+                    ):
+                        sql(change)
+                        sql(review, success=False)
+                        sql(undo)
+                        self.assertEqual(sql(review), "PILOT_INSTALLED_LEAVE_REVIEW_PASS_ONLY|6")
+                        still_installed()
                     # The gateway's original guard expects an unlinked admin; the combined
                     # rehearsal must instead accept only the exact installed leave policy.
                     from cloud_pilot_leave_gateway_rehearsal import rehearsal_sql as combined_rehearsal
@@ -460,6 +488,8 @@ rollback;
                         self.assertEqual(sql("select count(*) from pg_authid where rolname in ('altamam_fence_gateway','altamam_fence_executor') and rolpassword is null;"), "2")
                         self.assertEqual(sql("select count(*) from at_private.attendance_operation_fences;"), "0")
                     gateway_still_disabled()
+                    sql(review, success=False)
+                    gateway_still_disabled()
                     sql(gateway_install, success=False)
                     gateway_still_disabled()
                     sql(recovery, success=False)
@@ -472,6 +502,7 @@ rollback;
                     gateway_still_disabled()
                     self.assertEqual(sql(gateway_recover), "PILOT_LEAVE_GATEWAY_RECOVERY_PLAN_PASS")
                     combined_restored()
+                    self.assertEqual(sql(review), "PILOT_INSTALLED_LEAVE_REVIEW_PASS_ONLY|6")
                     sql(gateway_recover, success=False)
                     combined_restored()
                     self.assertEqual(sql(recovery.replace("commit;", "rollback;")), "PILOT_ADMIN_LEAVE_RECOVERY_PLAN_PASS")
