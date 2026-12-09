@@ -124,23 +124,24 @@ class CloudPilotBuild(unittest.TestCase):
 
     def test_phone_checklist_is_session_local_and_operation_specific(self):
         src = (ROOT / "app/src/cloudPilot/java/com/altamam/app/pilot/CloudPilotActivity.kt").read_text()
-        for step in ("LOGIN", "REFRESH", "REVALIDATE", "SCOPE", "LOGOUT"):
+        for step in ("LOGIN", "REFRESH", "REVALIDATE", "SCOPE", "ROSTER", "LOGOUT"):
             self.assertIn("Step." + step, src)
         self.assertIn("private val passed = mutableSetOf<Step>()", src)
         self.assertIn("passed.size == Step.entries.size", src)
         self.assertIn("passed.remove(Step.REVALIDATE)", src)
         self.assertIn("passed.remove(Step.SCOPE)", src)
         self.assertIn("Step.REVALIDATE -> if (Step.REFRESH in passed) {", src)
-        self.assertIn("Step.SCOPE -> if (Step.REVALIDATE in passed) passed.add(step)", src)
+        self.assertIn("Step.SCOPE -> if (Step.REVALIDATE in passed) { passed.remove(Step.ROSTER); passed.add(step) }", src)
+        self.assertIn("Step.ROSTER -> if (Step.SCOPE in passed) passed.add(step)", src)
         revalidate = src.split("Step.REVALIDATE -> if (Step.REFRESH in passed) {", 1)[1].split("Step.SCOPE ->", 1)[0]
         self.assertIn("passed.remove(Step.SCOPE)", revalidate)
         gates = src.split("private fun canOperate(step: Step)", 1)[1].split("private fun updateButtons()", 1)[0]
         for gate in ("Step.LOGIN -> false", "Step.REFRESH -> Step.LOGIN in passed",
                      "Step.REVALIDATE -> Step.REFRESH in passed",
-                     "Step.SCOPE -> Step.REVALIDATE in passed", "Step.LOGOUT -> true"):
+                     "Step.SCOPE -> Step.REVALIDATE in passed", "Step.ROSTER -> Step.SCOPE in passed", "Step.LOGOUT -> true"):
             self.assertIn(gate, gates)
         for button, step in (("refresh", "REFRESH"), ("revalidate", "REVALIDATE"),
-                             ("scope", "SCOPE"), ("logout", "LOGOUT")):
+                             ("scope", "SCOPE"), ("roster", "ROSTER"), ("logout", "LOGOUT")):
             self.assertIn(f"{button}.isEnabled = active && canOperate(Step.{step})", src)
         self.assertIn("if (!foreground || busy || !canOperate(step)) return", src)
         signin = src.split("private fun signIn()", 1)[1].split("private fun operate(", 1)[0]
@@ -149,6 +150,9 @@ class CloudPilotBuild(unittest.TestCase):
         self.assertIn("operate(Step.REFRESH) { it.refresh() }", src)
         self.assertIn("operate(Step.REVALIDATE) { it.revalidate() }", src)
         self.assertIn("operate(Step.SCOPE)", src)
+        self.assertIn("operate(Step.ROSTER) { it.readActiveRoster(ORGANIZATION_ID, role) }", src)
+        self.assertIn("result.employees.map { it.id }.toSet() == expected", src)
+        self.assertIn('rosterRows.text = ""', src)
         self.assertIn("operate(Step.LOGOUT) { it.logout() }", src)
         self.assertIn("step == Step.SCOPE", src)
         self.assertIn("step == Step.LOGOUT", src)

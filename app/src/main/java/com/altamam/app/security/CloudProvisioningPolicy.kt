@@ -149,16 +149,26 @@ object CloudServerConfig {
         override fun toString() = "EmployeeIdentityFilter(redacted)"
     }
 
+    /** Fixed bounded roster read; no caller-supplied URL or filters. */
+    internal class ActiveRosterFilter(val organizationId: UUID) {
+        init { require(organizationId != UUID(0, 0)) }
+        fun path(): String = "/rest/v1/at_employees?select=organization_id,id,employee_code,full_name,rank,shift_id,active" +
+            "&organization_id=eq.$organizationId&active=eq.true&order=id.asc&limit=201"
+        override fun toString() = "ActiveRosterFilter(redacted)"
+    }
+
     internal class AuthRequest internal constructor(
         config: HostedConfig,
         route: AuthRoute,
         private val accessToken: String?,
         membership: MembershipFilter? = null,
-        employee: EmployeeIdentityFilter? = null
+        employee: EmployeeIdentityFilter? = null,
+        roster: ActiveRosterFilter? = null
     ) {
         init { require(membership == null || route == AuthRoute.CURRENT_USER) }
         init { require(employee == null || (membership == null && route == AuthRoute.CURRENT_USER)) }
-        val url = config.endpoint + (membership?.path() ?: employee?.path() ?: route.path)
+        init { require(roster == null || (membership == null && employee == null && route == AuthRoute.CURRENT_USER)) }
+        val url = config.endpoint + (membership?.path() ?: employee?.path() ?: roster?.path() ?: route.path)
         val method = route.method
         internal val needsBody = route == AuthRoute.PASSWORD || route == AuthRoute.REFRESH
         internal val expectsEmptyResponse = route == AuthRoute.LOCAL_LOGOUT
@@ -195,6 +205,10 @@ object CloudServerConfig {
                 organizationId == UUID(0, 0) || employeeId == UUID(0, 0)) return null
             return AuthRequest(this, AuthRoute.CURRENT_USER, accessToken,
                 employee = EmployeeIdentityFilter(organizationId, employeeId))
+        }
+        fun activeRosterRequest(organizationId: UUID, accessToken: String): AuthRequest? {
+            if (!validSession(AuthRoute.CURRENT_USER, accessToken) || organizationId == UUID(0, 0)) return null
+            return AuthRequest(this, AuthRoute.CURRENT_USER, accessToken, roster = ActiveRosterFilter(organizationId))
         }
         override fun toString(): String = "HostedConfig(redacted)"
     }

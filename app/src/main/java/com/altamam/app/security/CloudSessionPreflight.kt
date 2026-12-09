@@ -71,6 +71,40 @@ internal object CloudSessionPreflight {
         }
     } catch (_: Exception) { null }
 
+    internal data class RosterEmployee(val id: UUID, val employeeCode: String, val fullName: String,
+                                       val rank: String, val shiftId: UUID) {
+        override fun toString() = "RosterEmployee(redacted)"
+    }
+
+    /** Strictly reject overflow, duplicate identities, cross-organization rows and malformed fields. */
+    fun parseActiveRoster(json: ByteArray, organizationId: UUID): List<RosterEmployee>? = try {
+        require(organizationId != UUID(0, 0))
+        val rows = StrictCloudJson.parseArray(json, maxBytes = 256 * 1024)
+        require(rows.size <= 200)
+        val ids = mutableSetOf<UUID>()
+        val codes = mutableSetOf<String>()
+        rows.map { raw ->
+            val row = raw as? Map<*, *> ?: error("Invalid roster")
+            require(row.keys == setOf("organization_id", "id", "employee_code", "full_name", "rank", "shift_id", "active"))
+            require(row["organization_id"] == organizationId.toString() && row["active"] == true)
+            fun identifier(key: String): UUID {
+                val value = row[key] as? String ?: error("Invalid roster ID")
+                require(uuid.matches(value))
+                return UUID.fromString(value).also { require(it != UUID(0, 0)) }
+            }
+            fun field(key: String, max: Int, nonBlank: Boolean): String {
+                val value = row[key] as? String ?: error("Invalid roster text")
+                require(value.length <= max && (!nonBlank || value.isNotBlank()) &&
+                    value.none { it.isISOControl() })
+                return value
+            }
+            val id = identifier("id")
+            val code = field("employee_code", 256, true)
+            require(ids.add(id) && codes.add(code))
+            RosterEmployee(id, code, field("full_name", 600, true), field("rank", 600, false), identifier("shift_id"))
+        }
+    } catch (_: Exception) { null }
+
     private fun identity(user: Map<*, *>, email: String): UUID {
         val id = user["id"] as? String ?: error("Invalid response")
         require(uuid.matches(id) && user["email"] == email)
@@ -219,8 +253,8 @@ private class StrictCloudJson(private val text: String) {
             if (parser.i != parser.text.length) parser.bad()
             return result
         }
-        fun parseArray(bytes: ByteArray): List<*> {
-            require(bytes.size <= 8192)
+        fun parseArray(bytes: ByteArray, maxBytes: Int = 8192): List<*> {
+            require(maxBytes in 1..256 * 1024 && bytes.size <= maxBytes)
             val parser = parser(bytes)
             val result = parser.value(0) as? List<*> ?: parser.bad()
             parser.ws()
