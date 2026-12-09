@@ -78,6 +78,19 @@ internal class AttendanceMutationSession private constructor(
             else if (P.plan(local, remote, baseline).operationId?.let { journal.isFenced(it) } == true) Q.Enqueue.FENCED
             else queue.enqueue(local, remote, baseline)
         }
+        /** Reserve only an exact, reviewed ordinary operation in the existing encrypted
+         * queue. No transport, claim, retry, or automatic settlement is returned.
+         * An outstanding override or previous fence must block the reservation.
+         */
+        fun reserveOrdinaryReview(key: P.Key, baseRevision: Long, statusId: UUID,
+            context: P.WriteContext?, today: LocalDate): Boolean = access {
+            if (baseRevision !in 0 until Long.MAX_VALUE || statusId == UUID(0, 0)) false
+            else {
+                val operation = P.operationId(key, baseRevision.toString(), P.statusDigest(statusId).digest)
+                if (hasPendingOverride(key) || journal.isFenced(operation)) false
+                else queue.reserveOrdinaryReview(key, baseRevision, statusId, context, today)
+            }
+        }
         fun snapshot(key: P.Key) = access { queue.snapshot(key) }
         fun keys() = access { queue.keys() }
         fun recoveryRequests() = access { queue.recoveryRequests() }
