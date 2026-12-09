@@ -36,14 +36,9 @@ def reject(status):
     return reply(status, b'{"error":"fence outcome unconfirmed"}')
 
 
-def handle_request(service, *, method, target, headers, body):
-    """Accept a fully bounded raw message, not a normalized proxy header map.
-
-    No automatic retry, claims decoding, forwarding headers, or caller-selected
-    service. The caller must supply the same trusted service per host instance.
-    A 200 is emitted only after the service has returned its verified result.
-    """
-    if type(target) is not str or target != PATH:
+def validate_request(*, method, target, headers, body, expected_path):
+    """Shared raw HTTP validation. expected_path is a fixed trusted route."""
+    if type(target) is not str or target != expected_path:
         return reject(404)
     if type(method) is not str or method != 'POST':
         return reject(405)
@@ -83,13 +78,22 @@ def handle_request(service, *, method, target, headers, body):
     match = TOKEN.fullmatch(auth)
     if match is None:
         return reject(401)
+    return match.group(1)
+
+
+def handle_request(service, *, method, target, headers, body):
+    """Original fence-only boundary; no automatic retry or caller-selected service."""
+    token = validate_request(method=method, target=target, headers=headers, body=body,
+                             expected_path=PATH)
+    if isinstance(token, Response):
+        return token
     try:
         # Validate wire schema before even calling the trusted service.
         parse_request(body)
     except Exception:
         return reject(400)
     try:
-        result = service.settle(body, match.group(1))
+        result = service.settle(body, token)
         # Recheck the response contract without treating an opaque error as rollback.
         if type(result) is not bytes or not 0 < len(result) <= MAX_BYTES or not result.isascii():
             return reject(503)
