@@ -196,6 +196,69 @@ fun main() {
         login(); malformedToken=true
         check(adapter.loginForOrganization("ahmed","test123",org) is A.Result.MembershipObserved)
         check(prepare()==null && calls.isEmpty())
+
+        // Daily review uses a real adapter observation, not arbitrary caller rows.
+        login()
+        val status2=id(8)
+        val archived=id(9)
+        fun loadBoard(): A.Result.DailyBoardObserved {
+            val catalog="""[{"organization_id":"$org","id":"$status","name":"حاضر","symbol":"ح","color_hex":"#123456","archived":false},{"organization_id":"$org","id":"$status2","name":"غائب","symbol":"غ","color_hex":"#654321","archived":false},{"organization_id":"$org","id":"$archived","name":"قديم","symbol":"ق","color_hex":"#000000","archived":true}]"""
+            // Swap the existing fake auth handler for a scoped full daily board.
+            val dailyAdapter=A(config,{clock}) { req,_ ->
+                val payload=when {
+                    req.method=="POST" -> sessionReply
+                    req.url.endsWith("/auth/v1/user") -> identity
+                    req.url.contains("/at_memberships?") -> """[{"organization_id":"$org","user_id":"$actor","role":"supervisor","active":true}]"""
+                    req.url.contains("/at_statuses?") -> catalog
+                    req.url.contains("/at_attendance?") -> "[]"
+                    req.url.contains("order=id.asc") -> """[{"organization_id":"$org","id":"$employee","employee_code":"101","full_name":"أحمد","rank":"TEST","shift_id":"$ticket","active":true}]"""
+                    req.url.contains("/at_employees?") -> """[{"organization_id":"$org","id":"$employee"}]"""
+                    else -> error("unexpected route")
+                }
+                T.Result.Reply(200,payload.toByteArray())
+            }
+            adapter=dailyAdapter
+            check(adapter.loginForOrganization("ahmed","test123",org) is A.Result.MembershipObserved)
+            return adapter.readDailyBoard(org,expected,day) as A.Result.DailyBoardObserved
+        }
+        fun loadReview(): A.DailyEditReview {
+            reset()
+            val board=loadBoard()
+            check(adapter.reviewDailyEdit(board,id(99),status,day)==null)
+            check(adapter.reviewDailyEdit(board,employee,archived,day)==null)
+            check(adapter.reviewDailyEdit(board,employee,status,day.plusDays(1))==null)
+            check(adapter.reviewDailyEdit(board.copy(),employee,status,day)==null)
+            return adapter.reviewDailyEdit(board,employee,status,day)!!
+        }
+        fun connectReview(review:A.DailyEditReview, today:()->LocalDate={day}) =
+            adapter.prepareReviewedEdit(review,origin,today) { url ->
+                EditFake(url,response).apply(setup).also { calls.add(it) }
+            }!!
+        var review=loadReview()
+        check(review.revision==0L && review.previous==null && review.desired.id==status)
+        check(adapter.prepareReviewedEdit(review,origin,{day})==null && calls.isEmpty())
+        var reviewed=connectReview(review)
+        check(reviewed.save()===A.ReviewOutcome.NotSent)
+        check(reviewed.open()===A.ReviewOutcome.Ready)
+        check(reviewed.save()==A.ReviewOutcome.Saved(1L))
+        check(reviewed.save()===A.ReviewOutcome.NotSent && calls.size==2)
+        review=loadReview()
+        response={ req -> echo(req,"\"result\":\"opened\",\"ticket_id\":\"$ticket\",\"revision\":\"1\",\"current_status_id\":\"$status2\"") }
+        reviewed=connectReview(review)
+        check(reviewed.open()===A.ReviewOutcome.Stale && reviewed.save()===A.ReviewOutcome.NotSent && calls.size==1)
+        review=loadReview(); var today=day
+        reviewed=connectReview(review){today}
+        check(reviewed.open()===A.ReviewOutcome.Ready)
+        today=day.plusDays(1)
+        check(reviewed.save()===A.ReviewOutcome.Stale && calls.size==1)
+        review=loadReview(); reviewed=connectReview(review)
+        check(reviewed.open()===A.ReviewOutcome.Ready)
+        setup={this.status=503}
+        check(reviewed.save()===A.ReviewOutcome.Unconfirmed && reviewed.save()===A.ReviewOutcome.NotSent && calls.size==2)
+        review=loadReview()
+        adapter.revalidate()
+        check(adapter.prepareReviewedEdit(review,origin,{day}){error("unexpected")}==null)
+
     }
 
     println("PASS isolated attendance edit client: $n groups")

@@ -9,6 +9,7 @@ import android.text.InputType
 import android.view.View
 import android.view.WindowManager
 import android.widget.ArrayAdapter
+import android.widget.AdapterView
 import android.widget.Spinner
 import android.widget.Button
 import android.widget.EditText
@@ -42,6 +43,11 @@ class CloudPilotActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var checklist: TextView
     private lateinit var rosterRows: TextView
+    private var editBoard: CloudAuthAdapter.Result.DailyBoardObserved? = null
+    private lateinit var editEmployee: Spinner
+    private lateinit var editStatus: Spinner
+    private lateinit var editPreview: TextView
+    private lateinit var editSave: Button
     private enum class Step(val label: String) {
         LOGIN("الدخول والعضوية"), REFRESH("تجديد الجلسة"), REVALIDATE("إعادة التحقق بعد التجديد"),
         SCOPE("القراءة وعزل المؤسسات بعد التجديد"), ROSTER("قائمة الأفراد من السيرفر"), DAILY("التمام والحالات اليومية"), LOGOUT("الخروج المقبول من السيرفر")
@@ -52,6 +58,7 @@ class CloudPilotActivity : Activity() {
     private fun resetChecklist(role: CloudSessionPreflight.MembershipRole? = null) {
         passed.clear()
         if (::rosterRows.isInitialized) rosterRows.text = ""
+        clearEditReview()
         checklistRole = role
         renderChecklist()
     }
@@ -181,6 +188,19 @@ class CloudPilotActivity : Activity() {
             if (role != null) operate(Step.DAILY) { it.readDailyBoard(ORGANIZATION_ID, role, day) }
         }
         rosterRows = label("").apply { isSaveEnabled = false }
+        label("مراجعة تعديل التمام — تجريبية")
+        editEmployee = Spinner(this).apply { isSaveEnabled = false; layout.addView(this) }
+        editStatus = Spinner(this).apply { isSaveEnabled = false; layout.addView(this) }
+        editPreview = label("").apply { isSaveEnabled = false }
+        editSave = action("حفظ التمام — غير متاح حاليًا") { /* No approved gateway or durable recovery. */ }
+        val selection = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                renderEditReview()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) { renderEditReview() }
+        }
+        editEmployee.onItemSelectedListener = selection
+        editStatus.onItemSelectedListener = selection
         logout = action("تسجيل الخروج") { operate(Step.LOGOUT) { it.logout() } }
         status = label("لم يتم الاتصال بعد")
         label("ترتيب القبول: الدخول ← التجديد ← إعادة التحقق ← اختبار النطاق ← قائمة الأفراد ← التمام اليومي ← الخروج")
@@ -226,6 +246,44 @@ class CloudPilotActivity : Activity() {
         Step.LOGOUT -> true // A tester may always end an active session early.
     }
 
+    private fun clearEditReview() {
+        editBoard = null
+        if (!::editEmployee.isInitialized || !::editStatus.isInitialized || !::editPreview.isInitialized) return
+        editEmployee.adapter = null
+        editStatus.adapter = null
+        editPreview.text = "اقرأ التمام اليومي أولًا. الحفظ معطل حتى اعتماد البوابة واسترداد العمليات."
+        if (::editSave.isInitialized) editSave.isEnabled = false
+    }
+
+    private fun showEditReview(board: CloudAuthAdapter.Result.DailyBoardObserved) {
+        editBoard = null
+        editEmployee.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
+            listOf("اختر الفرد") + board.employees.map { it.employeeCode + " — " + it.fullName })
+        editStatus.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
+            listOf("اختر الحالة الجديدة") + board.statuses.filter { !it.archived }.map { it.symbol + " " + it.name })
+        editEmployee.setSelection(0)
+        editStatus.setSelection(0)
+        editBoard = board
+        renderEditReview()
+    }
+
+    private fun renderEditReview() {
+        if (!::editPreview.isInitialized) return
+        val board = editBoard ?: return
+        val employee = board.employees.getOrNull(editEmployee.selectedItemPosition - 1)
+        val desired = board.statuses.filter { !it.archived }.getOrNull(editStatus.selectedItemPosition - 1)
+        val review = if (foreground && !busy && employee != null && desired != null)
+            adapter?.reviewDailyEdit(board, employee.id, desired.id,
+                java.time.LocalDate.now(java.time.ZoneId.of("Asia/Aden"))) else null
+        editPreview.text = if (review == null)
+            "اختر فردًا وحالة نشطة مختلفة من قراءة اليوم. الحفظ غير مفعل."
+        else "اليوم: " + review.day + "\nالفرد: " + review.employee.fullName +
+            "\nالحالة السابقة: " + (review.previous?.name ?: "لا يوجد سجل تمام") +
+            "\nالحالة المطلوبة: " + review.desired.name + "\nالمراجعة: " + review.revision +
+            "\nمراجعة فقط؛ لم يتم إرسال أو حفظ أي تعديل."
+        editSave.isEnabled = false
+    }
+
     private fun updateButtons() {
         login.isEnabled = foreground && !busy && adapter == null
         val active = foreground && !busy && adapter != null
@@ -239,6 +297,9 @@ class CloudPilotActivity : Activity() {
         username.isEnabled = login.isEnabled
         password.isEnabled = login.isEnabled
         roleChoice.isEnabled = login.isEnabled
+        editEmployee.isEnabled = active && editBoard != null
+        editStatus.isEnabled = active && editBoard != null
+        editSave.isEnabled = false
     }
 
     private fun signIn() {
@@ -279,6 +340,7 @@ class CloudPilotActivity : Activity() {
 
     private fun submit(current: CloudAuthAdapter, step: Step, action: (CloudAuthAdapter) -> CloudAuthAdapter.Result) {
         busy = true
+        clearEditReview()
         rosterRows.text = ""
         status.text = "جارٍ التحقق عبر HTTPS..."
         updateButtons()
@@ -351,6 +413,7 @@ class CloudPilotActivity : Activity() {
                                 if (result.statuses.isEmpty()) "لا توجد حالات معرفة على السيرفر." else "الحالات المعرفة: " + result.statuses.size) + lines).joinToString("\n")
                             markStep(step)
                             status.text = "نجحت القراءة اليومية؛ السجلات المسجلة: " + result.attendance.size
+                            showEditReview(result)
                         } else {
                             discard(current)
                             resetChecklist()
