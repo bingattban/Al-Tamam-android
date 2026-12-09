@@ -7,10 +7,12 @@ from fence_gateway import digest
 
 
 def run(connect, *, issuer, verifier, sign, root_claims, admin_claims, org,
-        employee, day, present, absent, check, deferred_failure):
-    def call(req, claims, factory=connect):
+        employee, day, present, absent, check, deferred_failure, execution_connect=None):
+    execution = execution_connect or connect
+    def call(req, claims, factory=execution):
         return json.loads(execute_edit(json.dumps(req).encode(), sign(claims),
-            issuer=issuer, verify_jwt=verifier, connect=factory))
+            issuer=issuer, verify_jwt=verifier, connect=factory,
+            restricted_execution=execution_connect is not None))
 
     def begin(claims):
         req = dict(protocol=PROTOCOL,action='begin',request_id=str(uuid4()),
@@ -43,7 +45,7 @@ def run(connect, *, issuer, verifier, sign, root_claims, admin_claims, org,
     # Existing fence fixtures may reserve particular operation IDs. The caller
     # supplies a fresh synthetic employee with no prior attendance or fences.
     req=submission(root,opened,desired)
-    failure=deferred_failure(connect())
+    failure=deferred_failure(execution())
     try:
         call(req,root_claims,lambda:failure)
     except EditUnconfirmed:
@@ -68,4 +70,10 @@ def run(connect, *, issuer, verifier, sign, root_claims, admin_claims, org,
     else:
         raise RuntimeError('Unreviewed override accepted')
     check(snapshot()==saved,'Rejected override changed attendance')
-    print('PASS: real edit adapter commit, rollback, replay and role conflict',flush=True)
+    again, next_ticket = begin(root_claims)
+    update = submission(again,next_ticket,absent if desired==present else present)
+    updated=call(update,root_claims)
+    check(updated['result']=='committed' and updated['revision']=='2','Existing attendance update failed')
+    check(snapshot()==((2,update['status_id']),saved[1]+1),'Updated attendance or receipt mismatch')
+    print('PASS: real edit adapter commit, rollback, replay, role conflict and update'
+          + (' under limited login' if execution_connect is not None else ' under owner reference'),flush=True)

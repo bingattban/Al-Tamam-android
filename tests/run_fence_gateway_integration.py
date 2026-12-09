@@ -558,6 +558,35 @@ def integration(connect):
         scoped_rejected(request(sup_claims,employee,absent,1),sup_claims)
         check(query('select count(*) from public.at_audit_logs where organization_id=%s',(org,))[0]==3,
               'Restricted gateway modified attendance audit')
+        from pilot_edit_execution_candidate import extension_statements, extension_cleanup
+        from attendance_edit_gateway_integration import run as run_edit_gateway
+        fresh_edit_employee = str(uuid4())
+        with connect() as conn:
+            conn.execute('insert into public.at_employees(organization_id,id,employee_code,full_name,rank,shift_id,joined_date) values (%s,%s,%s,%s,%s,%s,%s::date-30)',
+                         (org,fresh_edit_employee,'EDIT-LIMITED','test employee','test',shift,day))
+            conn.execute('insert into public.at_employee_history values (%s,%s,%s::date-30,1,%s,%s,%s,%s)',
+                         (org,fresh_edit_employee,day,'EDIT-LIMITED','test employee','test',shift))
+            for statement in extension_statements():
+                conn.execute(statement)
+        try:
+            sql_denied('set role altamam_fence_executor')
+            sql_denied('update public.at_attendance set revision=revision where false')
+            sql_denied('select * from at_private.attendance_edit_tickets')
+            sql_denied('select * from at_private.attendance_receipts')
+            sql_denied('delete from public.at_attendance where false')
+            sql_denied('select id from auth.users')
+            run_edit_gateway(connect, issuer=ISSUER, verifier=verifier,
+                sign=lambda c: jwt.encode(c, signing_key, algorithm='ES256', headers={'kid':'integration'}),
+                root_claims=root_claims, admin_claims=admin_claims, org=org, employee=fresh_edit_employee,
+                day=day, present=present, absent=absent, check=check, deferred_failure=DeferredCommitFailure,
+                execution_connect=limited)
+        finally:
+            with connect() as conn:
+                for statement in extension_cleanup():
+                    conn.execute(statement)
+        # Reuse the pre-extension approval; fixture data alone does not change it.
+        review_connection(limited,approval=approval,project_ref='x'*20)
+        print('PASS: original fence-only approval restored after edit fixture',flush=True)
     finally:
         with connect() as conn:
             for statement in cleanup_statements(managed_auth=True):

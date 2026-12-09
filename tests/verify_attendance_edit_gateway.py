@@ -41,9 +41,11 @@ class DB:
         if self.fail == sql: raise OSError('secret')
     def fetchone(self):
         if self.last == g.DURABILITY_SQL: return (self.fail != 'durability',)
-        if self.last == g.BEGIN_SQL: return (dict(ticket_id=uid(6),revision=0,status_id=None),)
+        if self.last in (g.BEGIN_SQL,g.RESTRICTED_BEGIN_SQL): return (dict(ticket_id=uid(6),revision=0,status_id=None),)
         if self.last == g.TICKET_SQL: return (1 if self.fail=='ticket' else 0,)
         if self.last == g.RECEIPT_SQL: return (self.receipt,)
+        if self.last == g.RESTRICTED_SUBMIT_SQL:
+            return (dict(edit=dict(result='committed',revision=1,status_id=uid(7)),receipt=self.receipt),)
         if self.last == g.SUBMIT_SQL:
             if self.conflict:
                 return (dict(result='conflict',ticket_id=uid(6),revision=1,status_id=uid(8),
@@ -58,11 +60,11 @@ class DB:
 
 
 class EditGateway(unittest.TestCase):
-    def call(self, req, db, *, raw=None, wrong=False):
+    def call(self, req, db, *, raw=None, wrong=False, restricted=False):
         return json.loads(g.execute_edit(raw if raw is not None else json.dumps(req).encode(), 'token',
             issuer=ISSUER, verify_jwt=lambda token,issuer: dict(iss=issuer,
                 sub=uid(99) if wrong else req['actor_user_id'],session_id=req['session_id'],
-                role='authenticated',is_anonymous=False),connect=lambda:db))
+                role='authenticated',is_anonymous=False),connect=lambda:db,restricted_execution=restricted))
 
     def test_begin_commit_and_conflict(self):
         for action, conflict, expected in [('begin',False,'opened'),('submit',False,'committed'),('submit',True,'conflict')]:
@@ -74,6 +76,25 @@ class EditGateway(unittest.TestCase):
             self.assertEqual(db.events.count('commit'),1)
             self.assertEqual(g.RECEIPT_SQL in db.events,expected=='committed')
             if conflict: self.assertEqual(reply['previous_role'],'supervisor')
+
+    def test_restricted_mode_uses_only_wrappers_and_checks_receipt(self):
+        for action in ('begin','submit'):
+            req=request(action); db=DB(req)
+            self.assertEqual(self.call(req,db,restricted=True)['result'],'opened' if action=='begin' else 'committed')
+            self.assertIn(g.RESTRICTED_BEGIN_SQL if action=='begin' else g.RESTRICTED_SUBMIT_SQL,db.events)
+            for forbidden in (g.BEGIN_SQL,g.SUBMIT_SQL,g.TICKET_SQL,g.RECEIPT_SQL):
+                self.assertNotIn(forbidden,db.events)
+        req=request('submit')
+        for field in DB(req).receipt:
+            db=DB(req); db.receipt[field]='wrong'
+            with self.assertRaises(g.EditUnconfirmed): self.call(req,db,restricted=True)
+            self.assertNotIn('commit',db.events)
+        db=DB(req,fail='commit')
+        with self.assertRaises(g.EditUnconfirmed): self.call(req,db,restricted=True)
+        self.assertIn('rollback',db.events)
+        db=DB(req)
+        with self.assertRaises(g.EditUnconfirmed): self.call(req,db,restricted='true')
+        self.assertEqual(db.events,[])
 
     def test_auth_and_strict_request_fail_before_database(self):
         req=request('submit')
