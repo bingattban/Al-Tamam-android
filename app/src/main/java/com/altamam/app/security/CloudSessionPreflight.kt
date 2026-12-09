@@ -105,6 +105,56 @@ internal object CloudSessionPreflight {
         }
     } catch (_: Exception) { null }
 
+    internal data class DailyStatus(val id: UUID, val name: String, val symbol: String,
+                                    val colorHex: String, val archived: Boolean) {
+        override fun toString() = "DailyStatus(redacted)"
+    }
+    internal data class DailyAttendance(val employeeId: UUID, val statusId: UUID, val revision: Long) {
+        override fun toString() = "DailyAttendance(redacted)"
+    }
+    private fun dailyId(value: Any?): UUID {
+        require(value is String && uuid.matches(value))
+        return UUID.fromString(value).also { require(it != UUID(0, 0)) }
+    }
+    private fun dailyText(value: Any?, max: Int): String {
+        require(value is String && value.isNotBlank() && value.length <= max && value.none { it.isISOControl() })
+        return value
+    }
+    private fun dailyRows(json: ByteArray, organizationId: UUID, keys: Set<String>): List<Map<*, *>> {
+        require(organizationId != UUID(0, 0))
+        val rows = StrictCloudJson.parseArray(json, maxBytes = 256 * 1024)
+        require(rows.size <= 200)
+        return rows.map {
+            val row = it as? Map<*, *> ?: error("Invalid daily row")
+            require(row.keys == keys && row["organization_id"] == organizationId.toString())
+            row
+        }
+    }
+    fun parseDailyStatuses(json: ByteArray, organizationId: UUID): List<DailyStatus>? = try {
+        val ids = mutableSetOf<UUID>()
+        dailyRows(json, organizationId, setOf("organization_id", "id", "name", "symbol", "color_hex", "archived")).map { row ->
+            val id = dailyId(row["id"])
+            require(ids.add(id))
+            val color = row["color_hex"] as? String ?: error("Invalid status color")
+            require(color.matches(Regex("#[0-9A-Fa-f]{6}")))
+            DailyStatus(id, dailyText(row["name"], 600), dailyText(row["symbol"], 128), color,
+                row["archived"] as? Boolean ?: error("Invalid archive flag"))
+        }
+    } catch (_: Exception) { null }
+
+    fun parseDailyAttendance(json: ByteArray, organizationId: UUID, day: java.time.LocalDate): List<DailyAttendance>? = try {
+        require(day.year in 1..9999)
+        val ids = mutableSetOf<UUID>()
+        dailyRows(json, organizationId, setOf("organization_id", "employee_id", "official_date", "status_id", "revision")).map { row ->
+            require(row["official_date"] == day.toString())
+            val employee = dailyId(row["employee_id"])
+            require(ids.add(employee))
+            val revision = (row["revision"] as? StrictCloudJson.Number)?.raw?.toLongOrNull() ?: error("Invalid revision")
+            require(revision > 0)
+            DailyAttendance(employee, dailyId(row["status_id"]), revision)
+        }
+    } catch (_: Exception) { null }
+
     private fun identity(user: Map<*, *>, email: String): UUID {
         val id = user["id"] as? String ?: error("Invalid response")
         require(uuid.matches(id) && user["email"] == email)

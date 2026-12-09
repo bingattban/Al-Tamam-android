@@ -157,18 +157,35 @@ object CloudServerConfig {
         override fun toString() = "ActiveRosterFilter(redacted)"
     }
 
+    /** Fixed projections for the selected day and its status catalog, including archived references. */
+    internal class DailyFilter(val organizationId: UUID, val day: java.time.LocalDate?) {
+        init {
+            require(organizationId != UUID(0, 0))
+            require(day == null || day.year in 1..9999)
+        }
+        fun path(): String = if (day == null)
+            "/rest/v1/at_statuses?select=organization_id,id,name,symbol,color_hex,archived" +
+                "&organization_id=eq.$organizationId&order=id.asc&limit=201"
+        else
+            "/rest/v1/at_attendance?select=organization_id,employee_id,official_date,status_id,revision" +
+                "&organization_id=eq.$organizationId&official_date=eq.$day&order=employee_id.asc&limit=201"
+        override fun toString() = "DailyFilter(redacted)"
+    }
+
     internal class AuthRequest internal constructor(
         config: HostedConfig,
         route: AuthRoute,
         private val accessToken: String?,
         membership: MembershipFilter? = null,
         employee: EmployeeIdentityFilter? = null,
-        roster: ActiveRosterFilter? = null
+        roster: ActiveRosterFilter? = null,
+        daily: DailyFilter? = null
     ) {
         init { require(membership == null || route == AuthRoute.CURRENT_USER) }
         init { require(employee == null || (membership == null && route == AuthRoute.CURRENT_USER)) }
         init { require(roster == null || (membership == null && employee == null && route == AuthRoute.CURRENT_USER)) }
-        val url = config.endpoint + (membership?.path() ?: employee?.path() ?: roster?.path() ?: route.path)
+        init { require(daily == null || (membership == null && employee == null && roster == null && route == AuthRoute.CURRENT_USER)) }
+        val url = config.endpoint + (membership?.path() ?: employee?.path() ?: roster?.path() ?: daily?.path() ?: route.path)
         val method = route.method
         internal val needsBody = route == AuthRoute.PASSWORD || route == AuthRoute.REFRESH
         internal val expectsEmptyResponse = route == AuthRoute.LOCAL_LOGOUT
@@ -209,6 +226,11 @@ object CloudServerConfig {
         fun activeRosterRequest(organizationId: UUID, accessToken: String): AuthRequest? {
             if (!validSession(AuthRoute.CURRENT_USER, accessToken) || organizationId == UUID(0, 0)) return null
             return AuthRequest(this, AuthRoute.CURRENT_USER, accessToken, roster = ActiveRosterFilter(organizationId))
+        }
+        fun dailyRequest(organizationId: UUID, day: java.time.LocalDate?, accessToken: String): AuthRequest? {
+            if (!validSession(AuthRoute.CURRENT_USER, accessToken) || organizationId == UUID(0, 0) ||
+                (day != null && day.year !in 1..9999)) return null
+            return AuthRequest(this, AuthRoute.CURRENT_USER, accessToken, daily = DailyFilter(organizationId, day))
         }
         override fun toString(): String = "HostedConfig(redacted)"
     }
