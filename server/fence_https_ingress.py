@@ -41,7 +41,7 @@ def _recv(sock, size, deadline):
     return chunk
 
 
-def read_frame(sock, *, authority, deadline):
+def read_frame(sock, *, authority, deadline, expected_path=PATH):
     """Parse a single strict HTTP/1.1 frame; never normalize duplicates."""
     data = bytearray()
     while True:
@@ -63,7 +63,7 @@ def read_frame(sock, *, authority, deadline):
     method, target, _ = request
     if method != 'POST':
         raise FrameRejected(405)
-    if target != PATH:
+    if expected_path not in (PATH, '/v1/attendance/edit') or target != expected_path:
         raise FrameRejected(404)
     if len(lines)-1 > MAX_HEADERS:
         raise FrameRejected()
@@ -112,7 +112,7 @@ def _send(sock, response, deadline):
     sock.sendall(head.encode('ascii') + response.body)
 
 
-def serve_one(sock, runtime, *, authority, timeout_ms=30000):
+def serve_one(sock, runtime, *, authority, timeout_ms=30000, expected_path=PATH):
     """Consume and close a trusted handshaken TLS socket, exactly once.
 
     Never attempt cleartext fallback or retry an uncertain operation. Late
@@ -128,7 +128,7 @@ def serve_one(sock, runtime, *, authority, timeout_ms=30000):
             return
         deadline = time.monotonic() + timeout_ms / 1000
         try:
-            frame = read_frame(sock, authority=authority, deadline=deadline)
+            frame = read_frame(sock, authority=authority, deadline=deadline, expected_path=expected_path)
         except FrameRejected as exc:
             _send(sock, reject(exc.status), deadline)
             return

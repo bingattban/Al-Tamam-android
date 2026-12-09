@@ -585,6 +585,44 @@ def integration(connect):
                 root_claims=root_claims, admin_claims=admin_claims, org=org, employee=fresh_edit_employee,
                 day=day, present=present, absent=absent, check=check, deferred_failure=DeferredCommitFailure,
                 execution_connect=limited)
+            # Exercise the actual service/host/HTTP composition using signed
+            # disposable JWTs and the same restricted database entry points.
+            from attendance_edit_http import EditTestService, EditTestHost, PATH as EDIT_PATH
+            from attendance_edit_gateway import EditUnconfirmed
+            with TemporaryDirectory() as edit_state:
+                edit_journal=Path(edit_state)/'revoked.txt'
+                RevocationJournal.initialize(edit_journal,service_issuer)
+                edit_service=EditTestService(service_issuer,connect=limited,revocation_path=edit_journal)
+                edit_host=EditTestHost(edit_service,workers=1,response_timeout_ms=10000)
+                try:
+                    with patch('jwks_https.HttpsJwksSource.__call__',
+                               return_value=json.dumps({'keys':[jwk]}).encode()):
+                        edit_service.refresh_keys()
+                    # An independent fresh row preserves the original test evidence.
+                    edit_http_employee=str(uuid4())
+                    with connect() as conn:
+                        conn.execute('insert into public.at_employees(organization_id,id,employee_code,full_name,rank,shift_id,joined_date) values (%s,%s,%s,%s,%s,%s,%s::date-30)',
+                                     (org,edit_http_employee,'EDIT-HTTP','test employee','test',shift,day))
+                        conn.execute('insert into public.at_employee_history values (%s,%s,%s::date-30,1,%s,%s,%s,%s)',
+                                     (org,edit_http_employee,day,'EDIT-HTTP','test employee','test',shift))
+                    def http_call(req,c):
+                        raw=json.dumps(req).encode('ascii')
+                        token=jwt.encode(dict(c,iss=service_issuer),signing_key,algorithm='ES256',headers={'kid':'integration'})
+                        response=edit_host.request(method='POST',target=EDIT_PATH,body=raw,
+                            headers=(('Content-Type','application/json'),('Content-Length',str(len(raw))),
+                                     ('Authorization','Bearer '+token)))
+                        if response.status!=200:
+                            raise EditUnconfirmed('attendance edit outcome unconfirmed')
+                        return json.loads(response.body)
+                    run_edit_gateway(connect,issuer=ISSUER,verifier=verifier,
+                        sign=lambda c:jwt.encode(c,signing_key,algorithm='ES256',headers={'kid':'integration'}),
+                        root_claims=root_claims,admin_claims=admin_claims,org=org,employee=edit_http_employee,
+                        day=day,present=present,absent=absent,check=check,deferred_failure=DeferredCommitFailure,
+                        execution_connect=limited,http_call=http_call)
+                    print('PASS: composed restricted edit HTTP service with real PostgreSQL',flush=True)
+                finally:
+                    check(edit_host.drain(timeout_ms=10000),'Edit host did not drain')
+                    edit_service.close()
         finally:
             with connect() as conn:
                 for statement in extension_cleanup():
