@@ -565,6 +565,20 @@ def integration(connect):
             row = conn.execute("select prosecdef from pg_proc where oid='at_private.require_session_binding(uuid,uuid)'::regprocedure").fetchone()
             check(row == (False,), 'Managed Auth cleanup failed to restore original helper')
     print('PASS: restricted login normal fence, committed receipts, override replay and direct SQL denial',flush=True)
+    # Real normal edit adapter uses a new employee, independent of all prior
+    # fence/override fixtures. No hosted DSN or role provisioning is involved.
+    from attendance_edit_gateway_integration import run as run_edit_gateway
+    fresh_employee = str(uuid4())
+    with connect() as conn:
+        conn.execute('insert into public.at_employees(organization_id,id,employee_code,full_name,rank,shift_id,joined_date) values (%s,%s,%s,%s,%s,%s,%s::date-30)',
+                     (org,fresh_employee,'EDIT-NEW','test employee','test',shift,day))
+        conn.execute('insert into public.at_employee_history values (%s,%s,%s::date-30,1,%s,%s,%s,%s)',
+                     (org,fresh_employee,day,'EDIT-NEW','test employee','test',shift))
+    run_edit_gateway(connect, issuer=ISSUER, verifier=verifier,
+        sign=lambda c: jwt.encode(c, signing_key, algorithm='ES256', headers={'kid':'integration'}),
+        root_claims=root_claims, admin_claims=admin_claims, org=org, employee=fresh_employee,
+        day=day, present=present, absent=absent, check=check, deferred_failure=DeferredCommitFailure)
+
     # Valid signature is necessary but never sufficient: the database must
     # reject stale membership/session and out-of-scope requests despite metadata.
     blocked = request(sup_claims, employee, absent, 1)
