@@ -18,8 +18,13 @@ class AttendanceSyncIsolation(unittest.TestCase):
         client = CODE / 'security/AttendanceEditClient.kt'
         self.assertTrue(client.is_file())
         for path in (ROOT / 'app/src').rglob('*.kt'):
-            if path != client:
+            if path not in (client, CODE / 'security/CloudAuthAdapter.kt'):
                 self.assertNotIn('AttendanceEditClient', path.read_text(), str(path))
+        adapter = (CODE / 'security/CloudAuthAdapter.kt').read_text()
+        for required in ('private var editBinding', 'editBinding = null', 'begin(preserveEdit = true)',
+                         'ticket.previous === binding.candidate', 'CloudSessionPreflight.parseEmployeeVisibility',
+                         'fun prepareAttendanceEdit', 'open: ((java.net.URL) -> javax.net.ssl.HttpsURLConnection)? = null'):
+            self.assertIn(required, adapter)
         source = client.read_text()
         for forbidden in ('AlTamamRepository', 'SharedPreferences', 'openConnection()', 'setHostnameVerifier', 'setSSLSocketFactory'):
             self.assertNotIn(forbidden, source)

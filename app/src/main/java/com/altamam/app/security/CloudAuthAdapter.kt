@@ -41,9 +41,11 @@ internal class CloudAuthAdapter(
     private var activeVerifiedAt: Long? = null
     private var active: CloudSessionPreflight.Candidate? = null
     private var pending: Ticket? = null
+    private var editBinding: EditBinding? = null
 
-    @Synchronized private fun begin(): Ticket? {
+    @Synchronized private fun begin(preserveEdit: Boolean = false): Ticket? {
         if (pending != null) return null
+        if (!preserveEdit) editBinding = null
         return Ticket(active, activeVerifiedAt, activeOrganizationId).also {
             pending = it; active = null; activeVerifiedAt = null; activeOrganizationId = null
         }
@@ -65,7 +67,151 @@ internal class CloudAuthAdapter(
     @Synchronized private fun cancelled(ticket: Ticket): Boolean = pending !== ticket || ticket.cancelled
 
     /** Immediately invalidate local state, including any in-flight reply. No remote revocation claim. */
-    @Synchronized fun clear() { active = null; activeVerifiedAt = null; activeOrganizationId = null; pending?.cancelled = true }
+    @Synchronized fun clear() { editBinding = null; active = null; activeVerifiedAt = null; activeOrganizationId = null; pending?.cancelled = true }
+
+    /** Opaque flow; callers never receive the access token or client instance. */
+    internal inner class BoundAttendanceEdit internal constructor() {
+        fun begin(): AttendanceEditClient.Result = runBoundEdit(this, null)
+        fun submit(statusId: UUID): AttendanceEditClient.Result =
+            if (statusId == UUID(0, 0)) AttendanceEditClient.Result.NotSent else runBoundEdit(this, statusId)
+        fun discard() = discardEdit(this)
+        override fun toString() = "BoundAttendanceEdit(redacted)"
+    }
+    private class EditBinding(
+        val flow: BoundAttendanceEdit, val candidate: CloudSessionPreflight.Candidate,
+        val organization: UUID, val role: CloudSessionPreflight.MembershipRole,
+        val employee: UUID, val day: java.time.LocalDate, val client: AttendanceEditClient
+    ) {
+        var opened: AttendanceEditClient.Ticket? = null
+    }
+
+    /** No default network opener, UI activation or durable outbox. The trusted
+     * composition supplies the separately approved origin. */
+    @Synchronized fun prepareAttendanceEdit(
+        organization: UUID, role: CloudSessionPreflight.MembershipRole, employee: UUID,
+        day: java.time.LocalDate, approvedOrigin: String,
+        open: ((java.net.URL) -> javax.net.ssl.HttpsURLConnection)? = null
+    ): BoundAttendanceEdit? {
+        if (open == null || pending != null || editBinding != null ||
+            organization == UUID(0, 0) || employee == UUID(0, 0) ||
+            activeOrganizationId != organization || day.year !in 1..9999) return null
+        val old = active ?: return null
+        val verified = activeVerifiedAt ?: return null
+        val now = elapsedMs()
+        if (now < verified || !old.usableAt(now)) { clear(); return null }
+        val session = editSessionId(old) ?: return null
+        return try {
+            val flow = BoundAttendanceEdit()
+            val client = AttendanceEditClient(approvedOrigin,
+                AttendanceEditClient.Session(organization, old.userId, session, old.accessToken),
+                { editCurrent(flow) }, open)
+            editBinding = EditBinding(flow, old, organization, role, employee, day, client)
+            flow
+        } catch (_: Exception) { null }
+    }
+
+    /** Decode session ID for correlation ONLY, never trust decoded role or
+     * signature. Gateway independently validates signed JWT and live session. */
+    private fun editSessionId(candidate: CloudSessionPreflight.Candidate): UUID? = try {
+        val encoded = candidate.accessToken.split('.')[1]
+        val bytes = java.util.Base64.getUrlDecoder().decode(encoded)
+        try {
+            require(bytes.size in 1..12288 && java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(bytes) == encoded)
+            val claims = StrictCloudJson.parse(bytes)
+            require(claims["iss"] == config.endpoint + "/auth/v1" &&
+                claims["sub"] == candidate.userId.toString() && claims["role"] == "authenticated" &&
+                claims["is_anonymous"] == false &&
+                (claims["aud"] == "authenticated" || claims["aud"] == listOf("authenticated")))
+            val raw = claims["session_id"] as? String ?: error("Invalid session identifier")
+            UUID.fromString(raw).also { require(it != UUID(0, 0) && it.toString() == raw) }
+        } finally { bytes.fill(0) }
+    } catch (_: Exception) { null }
+
+    @Synchronized private fun discardEdit(flow: BoundAttendanceEdit) {
+        if (editBinding?.flow === flow) {
+            editBinding = null
+            pending?.cancelled = true
+        }
+    }
+
+    @Synchronized private fun editCurrent(flow: BoundAttendanceEdit): Boolean {
+        val binding = editBinding ?: return false
+        val ticket = pending ?: return false
+        val verified = ticket.verifiedAt ?: return false
+        val now = elapsedMs()
+        return binding.flow === flow && !ticket.cancelled &&
+            ticket.previous === binding.candidate && ticket.organizationId == binding.organization &&
+            now >= verified && binding.candidate.usableAt(now)
+    }
+
+    @Synchronized private fun reserveEdit(flow: BoundAttendanceEdit, status: UUID?): Pair<EditBinding, Ticket>? {
+        val binding = editBinding ?: return null
+        if (binding.flow !== flow || pending != null || active !== binding.candidate ||
+            activeOrganizationId != binding.organization ||
+            (status == null) != (binding.opened == null)) return null
+        val ticket = begin(preserveEdit = true) ?: return null
+        return binding to ticket
+    }
+
+    /** Fresh identity, membership and employee visibility before each gateway
+     * request. Hold the same single-flight ticket through the response. */
+    private fun runBoundEdit(flow: BoundAttendanceEdit, status: UUID?): AttendanceEditClient.Result {
+        val (binding, ticket) = reserveEdit(flow, status) ?: return AttendanceEditClient.Result.NotSent
+        val old = binding.candidate
+        var last = ticket.verifiedAt ?: Long.MAX_VALUE
+        var reachedGateway = false
+        val result = try {
+            fun observe(request: CloudServerConfig.AuthRequest, check: (ByteArray) -> Boolean): Boolean {
+                if (!editCurrent(flow)) return false
+                val before = elapsedMs()
+                if (before < last || !old.usableAt(before)) return false
+                val accepted = when (val reply = send(request, null)) {
+                    is CloudAuthTransport.Result.Rejected -> false
+                    is CloudAuthTransport.Result.Reply -> try {
+                        reply.status == 200 && check(reply.json)
+                    } finally { reply.json.fill(0) }
+                }
+                val received = elapsedMs()
+                if (!accepted || received < before || !old.usableAt(received) || !editCurrent(flow)) return false
+                last = received
+                return true
+            }
+            if (!observe(requireNotNull(config.authRequest(CloudServerConfig.AuthRoute.CURRENT_USER, old.accessToken))) {
+                    CloudSessionPreflight.matchesCurrentUser(it, old)
+                } || !observe(requireNotNull(config.membershipRequest(binding.organization, old.userId, old.accessToken))) {
+                    CloudSessionPreflight.parseMembership(it, binding.organization, old.userId) == binding.role
+                } || !observe(requireNotNull(config.employeeIdentityRequest(binding.organization, binding.employee, old.accessToken))) {
+                    CloudSessionPreflight.parseEmployeeVisibility(it, binding.organization, binding.employee) == true
+                } || !editCurrent(flow)) {
+                AttendanceEditClient.Result.NotSent
+            } else {
+                reachedGateway = true
+                if (status == null) binding.client.begin(binding.employee, binding.day)
+                else binding.client.submit(requireNotNull(binding.opened), status)
+            }
+        } catch (_: Exception) {
+            if (reachedGateway) AttendanceEditClient.Result.Unconfirmed else AttendanceEditClient.Result.NotSent
+        }
+        return synchronized(this) {
+            val valid = editCurrent(flow) && elapsedMs() >= last
+            val accepted = valid && (result is AttendanceEditClient.Result.Opened ||
+                result is AttendanceEditClient.Result.Committed || result is AttendanceEditClient.Result.Conflict)
+            val authResult = if (accepted) Result.MembershipObserved(binding.organization, old.userId, binding.role)
+                else Result.Rejected(Failure.CANCELLED)
+            val finished = finish(ticket, old.takeIf { accepted }, authResult, last)
+            if (finished is Result.MembershipObserved && result is AttendanceEditClient.Result.Opened && status == null) {
+                binding.opened = result.ticket
+                result
+            } else {
+                editBinding = null
+                binding.opened = null
+                if (finished is Result.MembershipObserved) result
+                else if (reachedGateway) AttendanceEditClient.Result.Unconfirmed else AttendanceEditClient.Result.NotSent
+            }
+        }
+    }
+
     /** Cached identity for diagnostics only. Never use it to authorize a cloud operation. */
     @Synchronized fun confirmedUser(): UUID? {
         val now = elapsedMs()

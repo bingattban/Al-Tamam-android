@@ -73,6 +73,14 @@ class FinalAudit(unittest.TestCase):
                 current="a110a1bf8d1d79a538d05527f0c02d6400c9c943",
                 scope="cloud-schema-and-gateway-contracts"),
         })
+        # PR #133: allow only the reviewed security adapter to bind the isolated
+        # edit client; all application callers remain prohibited.
+        effective=transition_inventory(effective, {
+            "tests/verify_attendance_sync_preflight.py": dict(
+                previous="a110a1bf8d1d79a538d05527f0c02d6400c9c943",
+                current="29d46d9edb688d5d4dbfb2a91ea3afad09679e33",
+                scope="cloud-schema-and-gateway-contracts"),
+        })
         self.assertEqual(set(effective), set(protected))
         changed=[p for p,sha in effective.items() if not (ROOT/p).is_file()
                  or (ROOT/p).is_symlink() or git_blob((ROOT/p).read_bytes())!=sha]
