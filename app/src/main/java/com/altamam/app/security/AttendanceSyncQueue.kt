@@ -163,6 +163,31 @@ internal class AttendanceSyncQueue private constructor(private val capacity: Int
         return Enqueue.ADDED
     }
 
+    /** Reserve a single explicitly reviewed ordinary edit in the durable recovery queue
+     * BEFORE any future transport can send it. Treat even a crash before transmission
+     * as uncertain: no WAITING entry, retry, or inferred rollback is created.
+     * A successful reservation is only recovery metadata, not permission to send.
+     * The trusted future adapter must bind the exact reviewed ticket and verified session.
+     */
+    @Synchronized
+    internal fun reserveOrdinaryReview(key: Policy.Key, baseRevision: Long, statusId: UUID,
+        context: Policy.WriteContext?, officialToday: java.time.LocalDate): Boolean {
+        ensureUsable()
+        val scope = account ?: return false
+        if (store == null || key.organizationId != scope.organizationId ||
+            context?.actorId != scope.actorId || key.officialDate != officialToday ||
+            baseRevision !in 0 until Long.MAX_VALUE || statusId == UUID(0, 0)) return false
+        val revision = baseRevision.toString()
+        val digest = Policy.statusDigest(statusId).digest
+        val operation = Policy.operationId(key, revision, digest)
+        if (Policy.writeDecision(key, operation, context, officialToday) != Policy.WriteDecision.ELIGIBLE ||
+            entries.containsKey(key) || isFenced(operation) || entries.size >= capacity) return false
+        entries[key] = Entry(UUID.randomUUID(), operation, revision, digest,
+            state = State.REVIEW, attempts = 1, actorId = scope.actorId)
+        persist()
+        return true
+    }
+
     @Synchronized
     fun snapshot(key: Policy.Key): Snapshot? {
         ensureUsable()
