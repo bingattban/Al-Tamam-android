@@ -63,6 +63,16 @@ class FinalAudit(unittest.TestCase):
             path: dict(previous=previous, current=current, scope="local-security-and-data-integrity-tests")
             for path, (previous, current) in leave_policy_pins.items()
         })
+        # PR #132: permit only the reviewed isolated edit-client dependency
+        # on the existing digest policy. Original isolation assertions remain,
+        # with a new check that the edit client has no application callers.
+        # Pin exact old/new blobs; do not relax the historical inventory.
+        effective=transition_inventory(effective, {
+            "tests/verify_attendance_sync_preflight.py": dict(
+                previous="372ff4b01abbc0c739519ec48a60285205350bf7",
+                current="a110a1bf8d1d79a538d05527f0c02d6400c9c943",
+                scope="cloud-schema-and-gateway-contracts"),
+        })
         self.assertEqual(set(effective), set(protected))
         changed=[p for p,sha in effective.items() if not (ROOT/p).is_file()
                  or (ROOT/p).is_symlink() or git_blob((ROOT/p).read_bytes())!=sha]
