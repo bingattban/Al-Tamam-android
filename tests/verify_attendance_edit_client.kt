@@ -1,4 +1,8 @@
 import com.altamam.app.security.AttendanceEditClient as E
+import com.altamam.app.security.CloudAuthAdapter as A
+import com.altamam.app.security.CloudAuthTransport as T
+import com.altamam.app.security.CloudServerConfig as C
+import com.altamam.app.security.CloudSessionPreflight as S
 import com.altamam.app.security.StrictCloudJson
 import com.altamam.app.security.AttendanceSyncPreflight as P
 import java.io.ByteArrayInputStream
@@ -118,5 +122,81 @@ fun main() {
             check(c.submit(opened.ticket,status)===E.Result.NotSent && calls.size==2 && calls.last().disconnected)
         }
     }
+
+    test("auth-bound edit revalidates identity role and employee before both requests") {
+        reset()
+        val config=C.validate("abcdefghijklmnopqrst","sb_publishable_0123456789abcdef0123456789")!!
+        val identity="""{"id":"$actor","email":"ahmed@bingattban.com","aud":"authenticated","role":"authenticated","is_anonymous":false}"""
+        val claims="""{"iss":"${config.endpoint}/auth/v1","sub":"$actor","session_id":"$sid","aud":"authenticated","role":"authenticated","is_anonymous":false}"""
+        val token="abc."+java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(claims.toByteArray())+".ghi"
+        val sessionReply="""{"user":$identity,"token_type":"bearer","access_token":"$token","refresh_token":"refresh1","expires_in":60}"""
+        var clock=1000L
+        var role="supervisor"
+        var visible=true
+        var authReads=0
+        var malformedToken=false
+        lateinit var adapter: A
+        adapter=A(config,{clock}) { req,_ ->
+            val payload=when {
+                req.method=="POST" -> if(malformedToken) sessionReply.replace(token,"abc.def.ghi") else sessionReply
+                req.url.endsWith("/auth/v1/user") -> { authReads++; identity }
+                req.url.contains("/at_memberships?") -> {
+                    authReads++
+                    """[{"organization_id":"$org","user_id":"$actor","role":"$role","active":true}]"""
+                }
+                req.url.contains("/at_employees?") -> {
+                    authReads++
+                    if(visible) """[{"organization_id":"$org","id":"$employee"}]""" else "[]"
+                }
+                else -> error("unexpected auth route")
+            }
+            T.Result.Reply(200,payload.toByteArray())
+        }
+        val expected=S.MembershipRole.SUPERVISOR
+        fun login() {
+            adapter.clear(); reset(); clock=1000; role="supervisor";visible=true;malformedToken=false
+            check(adapter.loginForOrganization("ahmed","test123",org) is A.Result.MembershipObserved)
+            authReads=0
+        }
+        fun prepare()=adapter.prepareAttendanceEdit(org,expected,employee,day,origin) { url ->
+            check(adapter.confirmedUser()==null)
+            check(adapter.refresh()==A.Result.Rejected(A.Failure.BUSY))
+            EditFake(url,response).apply(setup).also { calls.add(it) }
+        }
+        login()
+        check(adapter.prepareAttendanceEdit(org,expected,employee,day,origin)==null)
+        check(adapter.prepareAttendanceEdit(id(99),expected,employee,day,origin){error("unexpected")}==null)
+        val bound=prepare()!!
+        check(prepare()==null)
+        check(bound.submit(status)===E.Result.NotSent && authReads==0)
+        check(bound.begin() is E.Result.Opened && authReads==3)
+        check(bound.begin()===E.Result.NotSent && authReads==3)
+        check(bound.submit(status) is E.Result.Committed && authReads==6 && calls.size==2)
+        check(bound.submit(status)===E.Result.NotSent && adapter.confirmedUser()==actor)
+        check(!bound.toString().contains(token))
+        for (conn in calls) {
+            check(conn.getRequestProperty("Authorization")=="Bearer $token")
+            check(StrictCloudJson.parse(conn.written.toByteArray())["session_id"]==sid.toString())
+        }
+        for (invalidate in listOf<()->Unit>({ adapter.clear() },{ adapter.refresh() },{ adapter.revalidate() },{ clock=61000 })) {
+            login(); val edit=prepare()!!; check(edit.begin() is E.Result.Opened)
+            invalidate()
+            check(edit.submit(status) in listOf(E.Result.NotSent,E.Result.Unconfirmed))
+            check(calls.size==1)
+        }
+        for (change in listOf<()->Unit>({role="admin"},{visible=false})) {
+            login(); val edit=prepare()!!; check(edit.begin() is E.Result.Opened)
+            change()
+            check(edit.submit(status)===E.Result.NotSent && calls.size==1 && adapter.confirmedUser()==null)
+        }
+        login(); val edit=prepare()!!;check(edit.begin() is E.Result.Opened)
+        response={ req -> adapter.clear();good(req) }
+        check(edit.submit(status)===E.Result.Unconfirmed && adapter.confirmedUser()==null && calls.size==2)
+        check(edit.submit(status)===E.Result.NotSent && calls.size==2)
+        login(); malformedToken=true
+        check(adapter.loginForOrganization("ahmed","test123",org) is A.Result.MembershipObserved)
+        check(prepare()==null && calls.isEmpty())
+    }
+
     println("PASS isolated attendance edit client: $n groups")
 }
