@@ -44,7 +44,7 @@ class CloudPilotActivity : Activity() {
     private lateinit var rosterRows: TextView
     private enum class Step(val label: String) {
         LOGIN("الدخول والعضوية"), REFRESH("تجديد الجلسة"), REVALIDATE("إعادة التحقق بعد التجديد"),
-        SCOPE("القراءة وعزل المؤسسات بعد التجديد"), ROSTER("قائمة الأفراد من السيرفر"), LOGOUT("الخروج المقبول من السيرفر")
+        SCOPE("القراءة وعزل المؤسسات بعد التجديد"), ROSTER("قائمة الأفراد من السيرفر"), DAILY("التمام والحالات اليومية"), LOGOUT("الخروج المقبول من السيرفر")
     }
     private val passed = mutableSetOf<Step>()
     private var checklistRole: CloudSessionPreflight.MembershipRole? = null
@@ -63,15 +63,18 @@ class CloudPilotActivity : Activity() {
                 passed.remove(Step.REVALIDATE)
                 passed.remove(Step.SCOPE)
                 passed.remove(Step.ROSTER)
+                passed.remove(Step.DAILY)
                 passed.add(step)
             }
             Step.REVALIDATE -> if (Step.REFRESH in passed) {
                 passed.remove(Step.SCOPE)
                 passed.remove(Step.ROSTER)
+                passed.remove(Step.DAILY)
                 passed.add(step)
             }
-            Step.SCOPE -> if (Step.REVALIDATE in passed) { passed.remove(Step.ROSTER); passed.add(step) }
-            Step.ROSTER -> if (Step.SCOPE in passed) passed.add(step)
+            Step.SCOPE -> if (Step.REVALIDATE in passed) { passed.remove(Step.ROSTER); passed.remove(Step.DAILY); passed.add(step) }
+            Step.ROSTER -> if (Step.SCOPE in passed) { passed.remove(Step.DAILY); passed.add(step) }
+            Step.DAILY -> if (Step.ROSTER in passed) passed.add(step)
             Step.LOGOUT -> if (Step.LOGIN in passed) passed.add(step)
         }
         renderChecklist()
@@ -98,6 +101,7 @@ class CloudPilotActivity : Activity() {
     private lateinit var logout: Button
     private lateinit var scope: Button
     private lateinit var roster: Button
+    private lateinit var daily: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -171,10 +175,15 @@ class CloudPilotActivity : Activity() {
             val role = expectedRole
             if (role != null) operate(Step.ROSTER) { it.readActiveRoster(ORGANIZATION_ID, role) }
         }
+        daily = action("عرض التمام اليومي من السيرفر") {
+            val role = expectedRole
+            val day = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Aden"))
+            if (role != null) operate(Step.DAILY) { it.readDailyBoard(ORGANIZATION_ID, role, day) }
+        }
         rosterRows = label("").apply { isSaveEnabled = false }
         logout = action("تسجيل الخروج") { operate(Step.LOGOUT) { it.logout() } }
         status = label("لم يتم الاتصال بعد")
-        label("ترتيب القبول: الدخول ← التجديد ← إعادة التحقق ← اختبار النطاق ← قائمة الأفراد ← الخروج")
+        label("ترتيب القبول: الدخول ← التجديد ← إعادة التحقق ← اختبار النطاق ← قائمة الأفراد ← التمام اليومي ← الخروج")
         checklist = label("").apply { isSaveEnabled = false }
         resetChecklist()
         setContentView(ScrollView(this).apply { addView(layout) })
@@ -213,6 +222,7 @@ class CloudPilotActivity : Activity() {
         Step.REVALIDATE -> Step.REFRESH in passed
         Step.SCOPE -> Step.REVALIDATE in passed
         Step.ROSTER -> Step.SCOPE in passed
+        Step.DAILY -> Step.ROSTER in passed
         Step.LOGOUT -> true // A tester may always end an active session early.
     }
 
@@ -224,6 +234,7 @@ class CloudPilotActivity : Activity() {
         logout.isEnabled = active && canOperate(Step.LOGOUT)
         scope.isEnabled = active && canOperate(Step.SCOPE)
         roster.isEnabled = active && canOperate(Step.ROSTER)
+        daily.isEnabled = active && canOperate(Step.DAILY)
         keyInput.isEnabled = login.isEnabled && !embeddedKey
         username.isEnabled = login.isEnabled
         password.isEnabled = login.isEnabled
@@ -319,6 +330,31 @@ class CloudPilotActivity : Activity() {
                             discard(current)
                             resetChecklist()
                             status.text = "رفض: قائمة الأفراد غير مطابقة للنطاق التجريبي."
+                        }
+                    }
+                    is CloudAuthAdapter.Result.DailyBoardObserved -> {
+                        val expected = if (expectedRole == CloudSessionPreflight.MembershipRole.SUPERVISOR)
+                            setOf(ALLOWED_EMPLOYEE_ID) else setOf(ALLOWED_EMPLOYEE_ID, RESTRICTED_EMPLOYEE_ID, SUPERVISOR_EMPLOYEE_ID)
+                        if (result.organizationId == ORGANIZATION_ID && result.role == expectedRole &&
+                            step == Step.DAILY && result.employees.map { it.id }.toSet() == expected &&
+                            result.employees.size == expected.size &&
+                            result.day == java.time.LocalDate.now(java.time.ZoneId.of("Asia/Aden"))) {
+                            val statuses = result.statuses.associateBy { it.id }
+                            val recorded = result.attendance.associateBy { it.employeeId }
+                            val lines = result.employees.sortedBy { it.employeeCode }.map { employee ->
+                                val entry = recorded[employee.id]
+                                val description = if (entry == null) "لا يوجد سجل تمام"
+                                    else statuses.getValue(entry.statusId).let { it.symbol + " " + it.name }
+                                employee.employeeCode + " — " + employee.fullName + " — " + description
+                            }
+                            rosterRows.text = (listOf("التمام: " + result.day,
+                                if (result.statuses.isEmpty()) "لا توجد حالات معرفة على السيرفر." else "الحالات المعرفة: " + result.statuses.size) + lines).joinToString("\n")
+                            markStep(step)
+                            status.text = "نجحت القراءة اليومية؛ السجلات المسجلة: " + result.attendance.size
+                        } else {
+                            discard(current)
+                            resetChecklist()
+                            status.text = "رفض: بيانات التمام أو اليوم أو النطاق غير مطابقة."
                         }
                     }
                     CloudAuthAdapter.Result.RemoteLogoutAccepted -> {

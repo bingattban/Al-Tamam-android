@@ -25,6 +25,13 @@ internal class CloudAuthAdapter(
                                   val employees: List<CloudSessionPreflight.RosterEmployee>) : Result {
             override fun toString() = "RosterObserved(redacted)"
         }
+        data class DailyBoardObserved(val organizationId: UUID, val userId: UUID,
+                                      val role: CloudSessionPreflight.MembershipRole, val day: java.time.LocalDate,
+                                      val employees: List<CloudSessionPreflight.RosterEmployee>,
+                                      val statuses: List<CloudSessionPreflight.DailyStatus>,
+                                      val attendance: List<CloudSessionPreflight.DailyAttendance>) : Result {
+            override fun toString() = "DailyBoardObserved(redacted)"
+        }
         data object RemoteLogoutAccepted : Result
         data class Rejected(val reason: Failure, val transport: CloudAuthTransport.Failure? = null, val status: Int? = null) : Result
     }
@@ -182,18 +189,28 @@ internal class CloudAuthAdapter(
     }
 
     /** Organization-bound active roster under the existing single-flight membership ticket. */
-    fun readActiveRoster(organizationId: UUID, expectedRole: CloudSessionPreflight.MembershipRole): Result {
+    fun readActiveRoster(organizationId: UUID, expectedRole: CloudSessionPreflight.MembershipRole): Result =
+        readRosterOrDaily(organizationId, expectedRole, null)
+
+    fun readDailyBoard(organizationId: UUID, expectedRole: CloudSessionPreflight.MembershipRole,
+                       day: java.time.LocalDate): Result {
+        if (day.year !in 1..9999) return Result.Rejected(Failure.INVALID_INPUT)
+        return readRosterOrDaily(organizationId, expectedRole, day)
+    }
+
+    private fun readRosterOrDaily(organizationId: UUID, expectedRole: CloudSessionPreflight.MembershipRole,
+                                  day: java.time.LocalDate?): Result {
         if (organizationId == UUID(0, 0)) return Result.Rejected(Failure.INVALID_INPUT)
         val ticket = begin() ?: return Result.Rejected(Failure.BUSY)
         if (ticket.previous == null) return finish(ticket, null, Result.Rejected(Failure.NO_SESSION))
         if (ticket.organizationId != organizationId)
             return finish(ticket, null, Result.Rejected(Failure.MEMBERSHIP_REJECTED))
-        return readMembershipInternal(ticket, organizationId, rosterRole = expectedRole)
+        return readMembershipInternal(ticket, organizationId, rosterRole = expectedRole, day = day)
     }
 
     private fun observeRoster(ticket: Ticket, old: CloudSessionPreflight.Candidate, organizationId: UUID,
                               role: CloudSessionPreflight.MembershipRole,
-                              start: Long): Pair<Result, Long?> {
+                              start: Long, day: java.time.LocalDate?): Pair<Result, Long?> {
         if (cancelled(ticket)) return Result.Rejected(Failure.CANCELLED) to null
         val before = elapsedMs()
         if (before < start || !old.usableAt(before)) return Result.Rejected(Failure.EXPIRED) to null
@@ -203,8 +220,34 @@ internal class CloudAuthAdapter(
                 if (reply.status == 200) CloudSessionPreflight.parseActiveRoster(reply.json, organizationId) else null
             } finally { reply.json.fill(0) }
         } ?: return Result.Rejected(Failure.INVALID_RESPONSE) to null
-        val readAt = elapsedMs()
+        var readAt = elapsedMs()
         if (readAt < before || !old.usableAt(readAt)) return Result.Rejected(Failure.EXPIRED) to null
+        if (cancelled(ticket)) return Result.Rejected(Failure.CANCELLED) to null
+        var statuses = emptyList<CloudSessionPreflight.DailyStatus>()
+        var attendance = emptyList<CloudSessionPreflight.DailyAttendance>()
+        if (day != null) {
+            statuses = when (val reply = send(requireNotNull(config.dailyRequest(organizationId, null, old.accessToken)), null)) {
+                is CloudAuthTransport.Result.Rejected -> return rejected(reply) to null
+                is CloudAuthTransport.Result.Reply -> try {
+                    if (reply.status == 200) CloudSessionPreflight.parseDailyStatuses(reply.json, organizationId) else null
+                } finally { reply.json.fill(0) }
+            } ?: return Result.Rejected(Failure.INVALID_RESPONSE) to null
+            val catalogAt = elapsedMs()
+            if (catalogAt < readAt || !old.usableAt(catalogAt)) return Result.Rejected(Failure.EXPIRED) to null
+            if (cancelled(ticket)) return Result.Rejected(Failure.CANCELLED) to null
+            attendance = when (val reply = send(requireNotNull(config.dailyRequest(organizationId, day, old.accessToken)), null)) {
+                is CloudAuthTransport.Result.Rejected -> return rejected(reply) to null
+                is CloudAuthTransport.Result.Reply -> try {
+                    if (reply.status == 200) CloudSessionPreflight.parseDailyAttendance(reply.json, organizationId, day) else null
+                } finally { reply.json.fill(0) }
+            } ?: return Result.Rejected(Failure.INVALID_RESPONSE) to null
+            readAt = elapsedMs()
+            if (readAt < catalogAt || !old.usableAt(readAt)) return Result.Rejected(Failure.EXPIRED) to null
+            val employeeIds = rows.map { it.id }.toSet()
+            val statusIds = statuses.map { it.id }.toSet()
+            if (attendance.any { it.employeeId !in employeeIds || it.statusId !in statusIds })
+                return Result.Rejected(Failure.SCOPE_REJECTED) to null
+        }
         if (cancelled(ticket)) return Result.Rejected(Failure.CANCELLED) to null
         when (val reply = send(requireNotNull(config.membershipRequest(organizationId, old.userId, old.accessToken)), null)) {
             is CloudAuthTransport.Result.Rejected -> return rejected(reply) to null
@@ -215,14 +258,17 @@ internal class CloudAuthAdapter(
                 val received = elapsedMs()
                 if (received < readAt || !old.usableAt(received)) return Result.Rejected(Failure.EXPIRED) to null
                 if (observed != role) return Result.Rejected(Failure.MEMBERSHIP_REJECTED) to null
-                return Result.RosterObserved(organizationId, old.userId, role, rows.toList()) to received
+                return (if (day == null) Result.RosterObserved(organizationId, old.userId, role, rows.toList())
+                    else Result.DailyBoardObserved(organizationId, old.userId, role, day, rows.toList(),
+                        statuses.toList(), attendance.toList())) to received
             }
         }
     }
 
     private fun readMembershipInternal(ticket: Ticket, organizationId: UUID,
                                        fixture: EmployeeScopeFixture? = null,
-                                       rosterRole: CloudSessionPreflight.MembershipRole? = null): Result {
+                                       rosterRole: CloudSessionPreflight.MembershipRole? = null,
+                                       day: java.time.LocalDate? = null): Result {
         val old = ticket.previous ?: return finish(ticket, null, Result.Rejected(Failure.NO_SESSION))
         val start = elapsedMs()
         if (ticket.verifiedAt == null || start < ticket.verifiedAt || !old.usableAt(start)) {
@@ -261,7 +307,7 @@ internal class CloudAuthAdapter(
                             } else if (rosterRole != null) {
                                 if (role != rosterRole) Result.Rejected(Failure.MEMBERSHIP_REJECTED)
                                 else {
-                                    val (observation, timestamp) = observeRoster(ticket, old, organizationId, role, received)
+                                    val (observation, timestamp) = observeRoster(ticket, old, organizationId, role, received, day)
                                     verifiedAt = timestamp
                                     observation
                                 }
@@ -274,7 +320,7 @@ internal class CloudAuthAdapter(
                 }
             }
         } catch (_: Exception) { Result.Rejected(Failure.INVALID_RESPONSE) }
-        return finish(ticket, old.takeIf { result is Result.MembershipObserved || result is Result.EmployeeScopeObserved || result is Result.RosterObserved }, result, verifiedAt)
+        return finish(ticket, old.takeIf { result is Result.MembershipObserved || result is Result.EmployeeScopeObserved || result is Result.RosterObserved || result is Result.DailyBoardObserved }, result, verifiedAt)
     }
 
     fun login(username: String, password: String): Result =
