@@ -9,10 +9,23 @@ class AttendanceSyncIsolation(unittest.TestCase):
         policy = CODE / 'security/AttendanceSyncPreflight.kt'
         self.assertTrue(policy.is_file())
         for path in CODE.rglob('*.kt'):
-            if path not in (CODE / 'security/AttendanceMutationSession.kt', CODE / 'security/AttendanceFenceWire.kt', policy, CODE / 'security/AttendanceSyncQueue.kt', CODE / 'security/SyncQueueCheckpoint.kt', CODE / 'security/AttendanceOverridePreflight.kt', CODE / 'security/ConfirmedOverrideJournal.kt', CODE / 'security/OverrideJournalKeyStore.kt'):
+            if path not in (CODE / 'security/AttendanceMutationSession.kt', CODE / 'security/AttendanceFenceWire.kt', CODE / 'security/AttendanceEditClient.kt', policy, CODE / 'security/AttendanceSyncQueue.kt', CODE / 'security/SyncQueueCheckpoint.kt', CODE / 'security/AttendanceOverridePreflight.kt', CODE / 'security/ConfirmedOverrideJournal.kt', CODE / 'security/OverrideJournalKeyStore.kt'):
                 self.assertNotIn('AttendanceSyncPreflight', path.read_text(), str(path))
         for forbidden in ('android.', 'java.net', 'CloudAuthTransport', 'AlTamamRepository', 'SharedPreferences'):
             self.assertNotIn(forbidden, policy.read_text())
+
+    def test_edit_client_is_still_isolated(self):
+        client = CODE / 'security/AttendanceEditClient.kt'
+        self.assertTrue(client.is_file())
+        for path in (ROOT / 'app/src').rglob('*.kt'):
+            if path != client:
+                self.assertNotIn('AttendanceEditClient', path.read_text(), str(path))
+        source = client.read_text()
+        for forbidden in ('AlTamamRepository', 'SharedPreferences', 'openConnection()', 'setHostnameVerifier', 'setSSLSocketFactory'):
+            self.assertNotIn(forbidden, source)
+        self.assertIn('open: ((URL) -> HttpsURLConnection)? = null', source)
+        self.assertIn('compareAndSet(false, true)', source)
+        self.assertTrue((ROOT / 'tests/verify_attendance_edit_client.kt').is_file())
 
     def test_local_natural_key_and_host_suite_remain(self):
         schema = (CODE / 'data/local/AlTamamDbHelper.kt').read_text()

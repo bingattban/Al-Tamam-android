@@ -199,7 +199,7 @@ internal class CloudRefreshGuard {
 /** JSON grammar subset for auth objects, including unknown nested metadata. Reject duplicate keys,
  * malformed UTF-8, trailing input and excessive nesting; no coercion of numbers or strings.
  */
-private class StrictCloudJson(private val text: String) {
+internal class StrictCloudJson private constructor(private val text: String) {
     class Number(val raw: String)
     private var i = 0
     private fun bad(): Nothing = throw IllegalArgumentException("Invalid auth JSON")
