@@ -42,10 +42,11 @@ internal class CloudAuthAdapter(
     private var active: CloudSessionPreflight.Candidate? = null
     private var pending: Ticket? = null
     private var editBinding: EditBinding? = null
+    private var lastDailyBoard: Result.DailyBoardObserved? = null
 
     @Synchronized private fun begin(preserveEdit: Boolean = false): Ticket? {
         if (pending != null) return null
-        if (!preserveEdit) editBinding = null
+        if (!preserveEdit) { editBinding = null; lastDailyBoard = null }
         return Ticket(active, activeVerifiedAt, activeOrganizationId).also {
             pending = it; active = null; activeVerifiedAt = null; activeOrganizationId = null
         }
@@ -62,12 +63,13 @@ internal class CloudAuthAdapter(
             activeOrganizationId = organizationId
         }
         active = next
+        lastDailyBoard = if (next != null) result as? Result.DailyBoardObserved else null
         return result
     }
     @Synchronized private fun cancelled(ticket: Ticket): Boolean = pending !== ticket || ticket.cancelled
 
     /** Immediately invalidate local state, including any in-flight reply. No remote revocation claim. */
-    @Synchronized fun clear() { editBinding = null; active = null; activeVerifiedAt = null; activeOrganizationId = null; pending?.cancelled = true }
+    @Synchronized fun clear() { editBinding = null; lastDailyBoard = null; active = null; activeVerifiedAt = null; activeOrganizationId = null; pending?.cancelled = true }
 
     /** Opaque flow; callers never receive the access token or client instance. */
     internal inner class BoundAttendanceEdit internal constructor() {
@@ -210,6 +212,107 @@ internal class CloudAuthAdapter(
                 else if (reachedGateway) AttendanceEditClient.Result.Unconfirmed else AttendanceEditClient.Result.NotSent
             }
         }
+    }
+
+
+    /** Immutable review of a row from the last successful daily observation.
+     * Review does not grant write permission or imply a database snapshot. */
+    internal class DailyEditReview internal constructor(
+        internal val board: Result.DailyBoardObserved,
+        val employee: CloudSessionPreflight.RosterEmployee,
+        val desired: CloudSessionPreflight.DailyStatus,
+        val previous: CloudSessionPreflight.DailyStatus?,
+        val revision: Long
+    ) {
+        val day get() = board.day
+        override fun toString() = "DailyEditReview(redacted)"
+    }
+
+    @Synchronized fun reviewDailyEdit(board: Result.DailyBoardObserved, employeeId: UUID,
+                                     statusId: UUID, officialToday: java.time.LocalDate): DailyEditReview? {
+        val old = active ?: return null
+        val verified = activeVerifiedAt ?: return null
+        val now = elapsedMs()
+        if (now < verified || !old.usableAt(now)) { clear(); return null }
+        if (pending != null || editBinding != null || lastDailyBoard !== board ||
+            board.userId != old.userId || board.organizationId != activeOrganizationId ||
+            board.day != officialToday) return null
+        val employee = board.employees.singleOrNull { it.id == employeeId } ?: return null
+        val desired = board.statuses.singleOrNull { it.id == statusId && !it.archived } ?: return null
+        val entry = board.attendance.singleOrNull { it.employeeId == employeeId }
+        val previous = if (entry == null) null else
+            board.statuses.singleOrNull { it.id == entry.statusId } ?: return null
+        if (previous?.id == desired.id) return null
+        return DailyEditReview(board, employee, desired, previous, entry?.revision ?: 0L)
+    }
+
+    sealed interface ReviewOutcome {
+        data object Ready : ReviewOutcome
+        data object Stale : ReviewOutcome
+        data object NotSent : ReviewOutcome
+        data object Unconfirmed : ReviewOutcome
+        data class Saved(val revision: Long) : ReviewOutcome
+        data class Conflict(val revision: Long, val previousRole: String?, val operationLabel: String) : ReviewOutcome
+    }
+
+    /** Worker-thread-only review flow. Never expose the transport ticket or
+     * silently replace a stale review. No override or automatic resend. */
+    internal class ReviewedAttendanceEdit internal constructor(
+        private val review: DailyEditReview, private val flow: BoundAttendanceEdit,
+        private val officialToday: () -> java.time.LocalDate
+    ) {
+        private var phase = 0
+        @Synchronized fun open(): ReviewOutcome {
+            if (phase != 0) return ReviewOutcome.NotSent
+            phase = 2
+            if (officialToday() != review.day) { flow.discard(); return ReviewOutcome.Stale }
+            return when (val outcome = flow.begin()) {
+                is AttendanceEditClient.Result.Opened -> {
+                    if (outcome.ticket.baseRevision != review.revision ||
+                        outcome.ticket.currentStatusId != review.previous?.id ||
+                        outcome.ticket.employeeId != review.employee.id || outcome.ticket.day != review.day ||
+                        officialToday() != review.day) {
+                        flow.discard()
+                        ReviewOutcome.Stale
+                    } else {
+                        phase = 1
+                        ReviewOutcome.Ready
+                    }
+                }
+                AttendanceEditClient.Result.NotSent -> { flow.discard(); ReviewOutcome.NotSent }
+                else -> { flow.discard(); ReviewOutcome.Unconfirmed }
+            }
+        }
+
+        @Synchronized fun save(): ReviewOutcome {
+            if (phase != 1) return ReviewOutcome.NotSent
+            phase = 2
+            if (officialToday() != review.day) { flow.discard(); return ReviewOutcome.Stale }
+            return when (val outcome = flow.submit(review.desired.id)) {
+                is AttendanceEditClient.Result.Committed -> ReviewOutcome.Saved(outcome.revision)
+                is AttendanceEditClient.Result.Conflict -> ReviewOutcome.Conflict(
+                    outcome.revision, outcome.previousRole, outcome.operationLabel)
+                AttendanceEditClient.Result.NotSent -> { flow.discard(); ReviewOutcome.NotSent }
+                else -> { flow.discard(); ReviewOutcome.Unconfirmed }
+            }
+        }
+        fun discard() = flow.discard()
+        override fun toString() = "ReviewedAttendanceEdit(redacted)"
+    }
+
+    /** Only trusted test composition supplies an opener. The pilot UI uses
+     * reviewDailyEdit alone until the gateway and durable recovery are approved. */
+    @Synchronized fun prepareReviewedEdit(review: DailyEditReview, approvedOrigin: String,
+        officialToday: () -> java.time.LocalDate,
+        open: ((java.net.URL) -> javax.net.ssl.HttpsURLConnection)? = null
+    ): ReviewedAttendanceEdit? {
+        if (open == null) return null
+        val checked = reviewDailyEdit(review.board, review.employee.id, review.desired.id, officialToday())
+            ?: return null
+        if (checked.revision != review.revision || checked.previous?.id != review.previous?.id) return null
+        val flow = prepareAttendanceEdit(checked.board.organizationId, checked.board.role,
+            checked.employee.id, checked.day, approvedOrigin, open) ?: return null
+        return ReviewedAttendanceEdit(checked, flow, officialToday)
     }
 
     /** Cached identity for diagnostics only. Never use it to authorize a cloud operation. */

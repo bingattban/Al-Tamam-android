@@ -170,6 +170,17 @@ class CloudPilotBuild(unittest.TestCase):
         for forbidden in ("getSharedPreferences", "onSaveInstanceState", "ClipboardManager", "Intent.ACTION_SEND"):
             self.assertNotIn(forbidden, src)
 
+    def test_daily_edit_review_has_no_live_write_activation(self):
+        src = (ROOT / "app/src/cloudPilot/java/com/altamam/app/pilot/CloudPilotActivity.kt").read_text()
+        self.assertIn("showEditReview(result)", src)
+        self.assertIn("adapter?.reviewDailyEdit(board, employee.id, desired.id", src)
+        self.assertIn("board.statuses.filter { !it.archived }", src)
+        self.assertIn("clearEditReview()", src.split("private fun submit(",1)[1])
+        self.assertIn("clearEditReview()", src.split("private fun resetChecklist(",1)[1].split("private fun markStep(",1)[0])
+        self.assertIn("editSave.isEnabled = false", src)
+        for forbidden in ("prepareReviewedEdit(", "prepareAttendanceEdit(", "/v1/attendance/edit", "AttendanceEditClient"):
+            self.assertNotIn(forbidden, src)
+
     def test_build_checks_both_apks(self):
         script = (ROOT / "tests/build_cloud_pilot.sh").read_text()
         self.assertIn("-PacceptanceSandbox=true :app:assembleDebug", script)
