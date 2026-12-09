@@ -1,8 +1,8 @@
 """Owner-reference edit transaction adapter; disposable integration only.
 
 Uses the existing edit-ticket and receipt functions, never legacy dispatch or
-direct attendance writes. Not a deployed HTTP endpoint or a restricted-login
-candidate. The injected verifier must authenticate the JWT, and the connection
+direct attendance writes. Restricted execution is an explicit disposable fixture
+mode, not a deployed HTTP endpoint or hosted installation plan. The injected verifier must authenticate the JWT, and the connection
 must be a trusted fresh private non-autocommit DB-API connection. No retries.
 """
 import json
@@ -21,6 +21,9 @@ TICKET_SQL = ('select base_revision from at_private.attendance_edit_tickets '
               'and session_id=%s::uuid and employee_id=%s::uuid and official_date=%s::date')
 SUBMIT_SQL = 'select at_private.submit_attendance_edit(%s::uuid,%s::jsonb,%s::text,%s::uuid,%s::uuid)'
 RECEIPT_SQL = 'select at_private.lookup_attendance_receipt(%s::uuid,%s::jsonb,%s::text,%s::uuid,%s::date,%s::bigint,%s::text,%s::text)'
+RESTRICTED_BEGIN_SQL = BEGIN_SQL.replace('at_private.begin_attendance_edit','at_pilot_exec.edit_begin')
+RESTRICTED_SUBMIT_SQL = ('select at_pilot_exec.edit_submit(%s::uuid,%s::jsonb,%s::text,%s::uuid,%s::date,'
+                         '%s::uuid,%s::uuid,%s::bigint,%s::text,%s::text)')
 
 
 class EditUnconfirmed(Exception):
@@ -76,16 +79,14 @@ def begin_result(req, result):
                 revision=str(rev), current_status_id=result['status_id'])
 
 
-def submit_result(req, result, cursor, prefix):
+def submit_result(req, result, read_receipt):
     require(type(result) is dict)
     base = int(req['expected_revision'])
     if result.get('result') == 'committed':
         require(result.keys() == {'result','revision','status_id'})
         require(type(result['revision']) is int and result['revision'] == base + 1
                 and result['status_id'] == req['status_id'])
-        cursor.execute(RECEIPT_SQL, prefix + (req['employee_id'], req['official_date'],
-            base, req['content_digest'], req['operation_id']))
-        receipt = one(cursor)
+        receipt = read_receipt()
         keys = ('organization_id','actor_user_id','employee_id','official_date','operation_id',
                 'content_digest','expected_revision')
         expected = {key: req[key] for key in keys}
@@ -107,9 +108,10 @@ def submit_result(req, result, cursor, prefix):
                 previous_role=role, operation_label=label, can_override=allowed)
 
 
-def execute_edit(body, token, *, issuer, verify_jwt, connect):
+def execute_edit(body, token, *, issuer, verify_jwt, connect, restricted_execution=False):
     connection = None
     try:
+        require(type(restricted_execution) is bool)
         req = parse_request(body)
         require(type(issuer) is str and re.fullmatch(r'https://[A-Za-z0-9.-]+/auth/v1', issuer))
         require(type(token) is str and 0 < len(token) <= 32768)
@@ -130,8 +132,20 @@ def execute_edit(body, token, *, issuer, verify_jwt, connect):
             require(one(cursor) is True)
             prefix = (req['organization_id'], claims_json, issuer)
             if req['action'] == 'begin':
-                cursor.execute(BEGIN_SQL, prefix + (req['employee_id'], req['official_date']))
+                cursor.execute(RESTRICTED_BEGIN_SQL if restricted_execution else BEGIN_SQL,
+                               prefix + (req['employee_id'], req['official_date']))
                 reply = begin_result(req, one(cursor))
+            elif restricted_execution:
+                cursor.execute(RESTRICTED_SUBMIT_SQL, prefix + (req['employee_id'], req['official_date'],
+                    req['ticket_id'], req['status_id'], int(req['expected_revision']),
+                    req['content_digest'], req['operation_id']))
+                wrapped = one(cursor)
+                require(type(wrapped) is dict and wrapped.keys() == {'edit', 'receipt'})
+                edit = wrapped['edit']
+                require(type(edit) is dict)
+                if edit.get('result') != 'committed':
+                    require(wrapped['receipt'] is None)
+                reply = submit_result(req, edit, lambda: wrapped['receipt'])
             else:
                 ticket_args = (req['ticket_id'], req['organization_id'], req['actor_user_id'],
                     req['session_id'], req['employee_id'], req['official_date'])
@@ -140,7 +154,12 @@ def execute_edit(body, token, *, issuer, verify_jwt, connect):
                 cursor.execute(TICKET_SQL, ticket_args)
                 require(numeric_revision(one(cursor)) == int(req['expected_revision']))
                 cursor.execute(SUBMIT_SQL, prefix + (req['ticket_id'], req['status_id']))
-                reply = submit_result(req, one(cursor), cursor, prefix)
+                result = one(cursor)
+                def read_receipt():
+                    cursor.execute(RECEIPT_SQL, prefix + (req['employee_id'], req['official_date'],
+                        int(req['expected_revision']), req['content_digest'], req['operation_id']))
+                    return one(cursor)
+                reply = submit_result(req, result, read_receipt)
                 cursor.execute(TICKET_SQL, ticket_args)
                 require(numeric_revision(one(cursor)) == int(req['expected_revision']))
             data = json.dumps(reply, ensure_ascii=True, separators=(',', ':')).encode('ascii')
