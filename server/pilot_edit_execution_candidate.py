@@ -16,7 +16,7 @@ INSERT_TABLES = (
 )
 UPDATE_TABLES = ('public.at_attendance', 'at_private.attendance_edit_tickets')
 DEPENDENCIES = (
-    'at_private.require_edit_scope(uuid,uuid,uuid,date)',
+    'at_private.require_edit_scope(uuid,uuid,uuid,uuid,date)',
     'at_private.require_fresh_edit_ticket(timestamp with time zone,date)',
     'at_private.conflict_override_allowed(text,text)',
     'at_private.apply_attendance_sync(uuid,uuid,uuid,date,uuid,bigint,text)',

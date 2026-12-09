@@ -558,7 +558,7 @@ def integration(connect):
         scoped_rejected(request(sup_claims,employee,absent,1),sup_claims)
         check(query('select count(*) from public.at_audit_logs where organization_id=%s',(org,))[0]==3,
               'Restricted gateway modified attendance audit')
-        from pilot_edit_execution_candidate import extension_statements, extension_cleanup
+        from pilot_edit_execution_candidate import extension_statements, extension_cleanup, DEPENDENCIES as EDIT_DEPENDENCIES
         from attendance_edit_gateway_integration import run as run_edit_gateway
         fresh_edit_employee = str(uuid4())
         with connect() as conn:
@@ -566,6 +566,11 @@ def integration(connect):
                          (org,fresh_edit_employee,'EDIT-LIMITED','test employee','test',shift,day))
             conn.execute('insert into public.at_employee_history values (%s,%s,%s::date-30,1,%s,%s,%s,%s)',
                          (org,fresh_edit_employee,day,'EDIT-LIMITED','test employee','test',shift))
+            # Resolve every exact routine signature in the real schema before
+            # applying the extension; no guessed overloads or partial grants.
+            for signature in EDIT_DEPENDENCIES:
+                check(conn.execute('select to_regprocedure(%s) is not null', (signature,)).fetchone()==(True,),
+                      'Missing edit dependency: '+signature)
             for statement in extension_statements():
                 conn.execute(statement)
         try:

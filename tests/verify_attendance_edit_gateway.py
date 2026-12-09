@@ -96,6 +96,20 @@ class EditGateway(unittest.TestCase):
         with self.assertRaises(g.EditUnconfirmed): self.call(req,db,restricted='true')
         self.assertEqual(db.events,[])
 
+    def test_edit_dependencies_match_original_schema_signatures(self):
+        from pilot_edit_execution_candidate import DEPENDENCIES, extension_statements, extension_cleanup
+        root = pathlib.Path(__file__).resolve().parents[1]
+        schema = ''.join((root / 'server' / path).read_text() for path in
+                         ('schema_edit_conflict.sql','schema_sync.sql'))
+        normalized = ''.join(schema.split())
+        self.assertEqual(len(DEPENDENCIES), len(set(DEPENDENCIES)))
+        self.assertEqual(len(DEPENDENCIES), 6)
+        for signature in DEPENDENCIES:
+            compact = signature.replace('timestamp with time zone', 'timestamptz')
+            self.assertIn('revokeallonfunction'+compact+'from', normalized, signature)
+            self.assertEqual(extension_statements().count('grant execute on function '+signature+' to altamam_fence_executor'), 1)
+            self.assertEqual(extension_cleanup().count('revoke execute on function '+signature+' from altamam_fence_executor'), 1)
+
     def test_auth_and_strict_request_fail_before_database(self):
         req=request('submit')
         variants=[dict(req,confirm_revision='1'),dict(req,operation_id='a'*64),
