@@ -117,6 +117,18 @@ internal class AttendanceMutationSession private constructor(
         fun acknowledge(claim: Q.Claim, receipt: Q.Receipt) = access { queue.acknowledge(claim, receipt) }
         fun beginLookup(key: P.Key, entryId: UUID, context: Q.ReadContext?) = access { queue.beginLookup(key, entryId, context) }
         fun reconcile(lookup: Q.Lookup, context: Q.ReadContext?, receipt: Q.Receipt?) = access { queue.reconcile(lookup, context, receipt) }
+        /** Read-only, session-bound recovery. Never transmit or infer a rollback. */
+        fun beginReceiptLookup(key: P.Key, entryId: UUID, context: Q.ReadContext?) = access {
+            if (hasPendingOverride(key)) null
+            else queue.beginLookup(key, entryId, context)?.let { AttendanceFenceWire.ReceiptAttempt(it, sessionId) }
+        }
+        fun reconcileReceiptReply(attempt: AttendanceFenceWire.ReceiptAttempt, context: Q.ReadContext?,
+            channel: AttendanceFenceWire.VerifiedChannel?, status: Int, contentType: String?, body: ByteArray): Boolean = access {
+            if (attempt.sessionId != sessionId) false
+            else queue.reconcile(attempt.lookup, context,
+                if (hasPendingOverride(attempt.lookup.key)) null
+                else AttendanceFenceWire.decodeReceipt(attempt, channel, status, contentType, body))
+        }
         fun beginFence(key: P.Key, entryId: UUID, context: Q.FenceContext) = access {
             // A legacy overlapping override might share the server fence identity.
             // Resolve it through its own receipt path before permitting cancellation.
