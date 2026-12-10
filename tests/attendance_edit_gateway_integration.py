@@ -7,7 +7,7 @@ from fence_gateway import digest
 
 
 def run(connect, *, issuer, verifier, sign, root_claims, admin_claims, org,
-        employee, day, present, absent, check, deferred_failure, execution_connect=None, http_call=None):
+        employee, day, present, absent, check, deferred_failure, execution_connect=None, http_call=None, receipt_http_call=None):
     execution = execution_connect or connect
     def call(req, claims, factory=execution):
         if http_call is not None and factory is execution:
@@ -83,6 +83,8 @@ def run(connect, *, issuer, verifier, sign, root_claims, admin_claims, org,
         'employee_id','official_date','expected_revision','content_digest','operation_id')}
     lookup_req.update(protocol=RECEIPT_PROTOCOL,action='lookup',request_id=str(uuid4()))
     def read_receipt(request, claims):
+        if receipt_http_call is not None:
+            return receipt_http_call(request, claims)
         return json.loads(lookup(json.dumps(request).encode(),sign(claims),
             issuer=issuer,verify_jwt=verifier,connect=execution,
             restricted_execution=execution_connect is not None))
