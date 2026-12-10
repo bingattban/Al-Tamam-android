@@ -10,6 +10,7 @@ from pilot_execution_candidate import LOGIN, EXECUTOR, SCHEMA, MANAGED_AUTH_POST
 
 BEGIN = SCHEMA + '.edit_begin(uuid,jsonb,text,uuid,date)'
 SUBMIT = SCHEMA + '.edit_submit(uuid,jsonb,text,uuid,date,uuid,uuid,bigint,text,text)'
+RECEIPT = SCHEMA + '.receipt_lookup(uuid,jsonb,text,uuid,date,bigint,text,text)'
 INSERT_TABLES = (
     'public.at_attendance', 'public.at_audit_logs', 'at_private.attendance_receipts',
     'at_private.attendance_edit_roles', 'at_private.attendance_edit_tickets',
@@ -77,6 +78,20 @@ begin
     return pg_catalog.jsonb_build_object('edit',result,'receipt',receipt);
 end; $$;
 """
+# The base executor already has the receipt routine and lock permissions.
+# No new table, Auth or private routine grants are required for this wrapper.
+RECEIPT_DEFINITION = """
+create function at_pilot_exec.receipt_lookup(p_org uuid,p_claims jsonb,p_issuer text,
+    p_employee uuid,p_day date,p_expected bigint,p_digest text,p_operation text)
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
+begin
+    if session_user<>'altamam_fence_gateway' then
+        raise exception 'pilot login required' using errcode='42501';
+    end if;
+    return at_private.lookup_attendance_receipt(p_org,p_claims,p_issuer,p_employee,
+        p_day,p_expected,p_digest,p_operation);
+end; $$;
+"""
 FIXTURE_GUARD = """
 do $fixture$
 begin
@@ -108,7 +123,8 @@ begin
     end loop;
     foreach routine in array array[
         'at_pilot_exec.edit_begin(uuid,jsonb,text,uuid,date)'::regprocedure,
-        'at_pilot_exec.edit_submit(uuid,jsonb,text,uuid,date,uuid,uuid,bigint,text,text)'::regprocedure
+        'at_pilot_exec.edit_submit(uuid,jsonb,text,uuid,date,uuid,uuid,bigint,text,text)'::regprocedure,
+        'at_pilot_exec.receipt_lookup(uuid,jsonb,text,uuid,date,bigint,text,text)'::regprocedure
     ] loop
         if not exists(select 1 from pg_catalog.pg_proc p where p.oid=routine
             and p.proowner='altamam_fence_executor'::regrole::oid
@@ -137,8 +153,8 @@ def extension_statements():
                        f'create policy pilot_edit_update on {table} for update to {EXECUTOR} using (true) with check (true)']
     for function in DEPENDENCIES:
         statements.append(f'grant execute on function {function} to {EXECUTOR}')
-    statements += [BEGIN_DEFINITION, SUBMIT_DEFINITION]
-    for function in (BEGIN,SUBMIT):
+    statements += [BEGIN_DEFINITION, SUBMIT_DEFINITION, RECEIPT_DEFINITION]
+    for function in (BEGIN,SUBMIT,RECEIPT):
         statements += [f'alter function {function} owner to {EXECUTOR}',
                        f'revoke all on function {function} from public,anon,authenticated,service_role,supabase_auth_admin',
                        f'grant execute on function {function} to {LOGIN}']
@@ -148,7 +164,7 @@ def extension_statements():
 
 def extension_cleanup():
     statements = [FIXTURE_GUARD]
-    for function in (BEGIN,SUBMIT):
+    for function in (BEGIN,SUBMIT,RECEIPT):
         statements.append(f'drop function {function}')
     for table in UPDATE_TABLES:
         statements += [f'drop policy pilot_edit_update on {table}',
