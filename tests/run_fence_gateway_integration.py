@@ -614,11 +614,34 @@ def integration(connect):
                         if response.status!=200:
                             raise EditUnconfirmed('attendance edit outcome unconfirmed')
                         return json.loads(response.body)
-                    run_edit_gateway(connect,issuer=ISSUER,verifier=verifier,
-                        sign=lambda c:jwt.encode(c,signing_key,algorithm='ES256',headers={'kid':'integration'}),
-                        root_claims=root_claims,admin_claims=admin_claims,org=org,employee=edit_http_employee,
-                        day=day,present=present,absent=absent,check=check,deferred_failure=DeferredCommitFailure,
-                        execution_connect=limited,http_call=http_call)
+                    from attendance_receipt_http import ReceiptTestService, ReceiptTestHost, PATH as RECEIPT_PATH
+                    from attendance_receipt_gateway import ReceiptUnconfirmed
+                    receipt_journal=Path(edit_state)/'receipt-revoked.txt'
+                    RevocationJournal.initialize(receipt_journal,service_issuer)
+                    receipt_service=ReceiptTestService(service_issuer,connect=limited,revocation_path=receipt_journal)
+                    receipt_host=ReceiptTestHost(receipt_service,workers=1,response_timeout_ms=10000)
+                    try:
+                        with patch('jwks_https.HttpsJwksSource.__call__',
+                                   return_value=json.dumps({'keys':[jwk]}).encode()):
+                            receipt_service.refresh_keys()
+                        def receipt_http_call(req,c):
+                            raw=json.dumps(req).encode('ascii')
+                            token=jwt.encode(dict(c,iss=service_issuer),signing_key,algorithm='ES256',headers={'kid':'integration'})
+                            response=receipt_host.request(method='POST',target=RECEIPT_PATH,body=raw,
+                                headers=(('Content-Type','application/json'),('Content-Length',str(len(raw))),
+                                         ('Authorization','Bearer '+token)))
+                            if response.status!=200:
+                                raise ReceiptUnconfirmed('attendance receipt outcome unconfirmed')
+                            return json.loads(response.body)
+                        run_edit_gateway(connect,issuer=ISSUER,verifier=verifier,
+                            sign=lambda c:jwt.encode(c,signing_key,algorithm='ES256',headers={'kid':'integration'}),
+                            root_claims=root_claims,admin_claims=admin_claims,org=org,employee=edit_http_employee,
+                            day=day,present=present,absent=absent,check=check,deferred_failure=DeferredCommitFailure,
+                            execution_connect=limited,http_call=http_call,receipt_http_call=receipt_http_call)
+                        print('PASS: composed restricted receipt HTTP service with real PostgreSQL',flush=True)
+                    finally:
+                        check(receipt_host.drain(timeout_ms=10000),'Receipt host did not drain')
+                        receipt_service.close()
                     print('PASS: composed restricted edit HTTP service with real PostgreSQL',flush=True)
                 finally:
                     check(edit_host.drain(timeout_ms=10000),'Edit host did not drain')
