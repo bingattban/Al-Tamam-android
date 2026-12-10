@@ -112,6 +112,10 @@ class ReceiptGateway(unittest.TestCase):
         self.assertIn('return at_private.lookup_attendance_receipt(',RECEIPT_DEFINITION)
         self.assertIn("session_user<>'altamam_fence_gateway'",RECEIPT_DEFINITION)
         self.assertIn(RECEIPT_DEFINITION,extension_statements())
+        # Guard the actual SQL string: a single dollar delimiter is invalid.
+        self.assertEqual(RECEIPT_DEFINITION.count('$$'),2)
+        self.assertIn("set search_path='' as $$\nbegin\n",RECEIPT_DEFINITION)
+        self.assertTrue(RECEIPT_DEFINITION.strip().endswith('end; $$;'))
         self.assertIn('grant execute on function '+RECEIPT+' to altamam_fence_gateway',extension_statements())
         self.assertIn('drop function '+RECEIPT,extension_cleanup())
         self.assertIn(RECEIPT,POSTFLIGHT)
