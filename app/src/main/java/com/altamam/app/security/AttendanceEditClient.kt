@@ -208,3 +208,131 @@ internal class AttendanceEditClient(
             if (rev == 0L) { require(value == null); null } else uuid(value)
     }
 }
+
+/** Isolated, single-use receipt transport. A correlated reply is NOT a verified
+ * durable receipt; the trusted composition must independently establish approved
+ * channel and session evidence before handing it to the recovery coordinator.
+ * Never sends an edit, fence, or retries. No default opener or production route.
+ */
+internal class AttendanceReceiptClient(
+    approvedOrigin: String,
+    private val session: AttendanceEditClient.Session,
+    private val isCurrent: () -> Boolean,
+    private val open: ((URL) -> HttpsURLConnection)? = null
+) {
+    sealed interface Result {
+        class Correlated internal constructor(bytes: ByteArray) : Result {
+            private val snapshot = bytes.copyOf()
+            fun responseBytes(): ByteArray = snapshot.copyOf()
+            override fun toString() = "ReceiptReply(redacted)"
+        }
+        data object NotSent : Result
+        data object Unconfirmed : Result
+    }
+
+    private val target: URL
+    private val used = AtomicBoolean(false)
+    init {
+        val uri = URI(approvedOrigin)
+        val host = uri.host ?: error("Invalid approved gateway origin")
+        require(uri.scheme == "https" && uri.rawAuthority == host &&
+            host.length in 3..253 && host.matches(Regex("[a-z0-9](?:[a-z0-9.-]*[a-z0-9])")) &&
+            host.contains('.') && host.split('.').all { it.isNotEmpty() && it.length <= 63 &&
+                !it.startsWith('-') && !it.endsWith('-') } &&
+            (uri.rawPath == "" || uri.rawPath == "/") && uri.rawQuery == null && uri.rawFragment == null)
+        target = URL("https://$host/v1/attendance/receipt")
+    }
+    private fun current() = try { isCurrent() } catch (_: Exception) { false }
+    private fun canonicalUuid(value: Any?): UUID {
+        require(value is String)
+        val id = UUID.fromString(value)
+        require(id != UUID(0,0) && id.toString() == value)
+        return id
+    }
+
+    private fun requestFields(body: ByteArray): Map<String,Any?> {
+        require(body.size in 1..4096 && body.all { it.toInt() in 0..127 } &&
+            body.none { it.toInt() == 92 })
+        val f = StrictCloudJson.parse(body)
+        require(f.keys == setOf("protocol","action","request_id","session_id","organization_id",
+            "actor_user_id","employee_id","official_date","operation_id","content_digest","expected_revision"))
+        require(f.values.all { it is String && it.length in 1..256 && it.all { c -> c.code in 32..126 } })
+        require(f["protocol"] == "attendance-receipt-v1" && f["action"] == "lookup")
+        require(canonicalUuid(f["session_id"]) == session.sessionId &&
+            canonicalUuid(f["organization_id"]) == session.organizationId &&
+            canonicalUuid(f["actor_user_id"]) == session.actorId)
+        canonicalUuid(f["request_id"])
+        val employee = canonicalUuid(f["employee_id"])
+        val day = LocalDate.parse(f["official_date"] as String)
+        require(day.year in 1..9999 && day.toString() == f["official_date"])
+        val revision = f["expected_revision"] as String
+        val old = revision.toLongOrNull()
+        require(old != null && old in 0 until Long.MAX_VALUE && old.toString() == revision)
+        val digest = f["content_digest"] as String
+        require(digest.matches(Regex("[0-9a-f]{64}")))
+        val key = AttendanceSyncPreflight.Key(session.organizationId, employee, day)
+        require(f["operation_id"] == AttendanceSyncPreflight.operationId(key, revision, digest))
+        return f
+    }
+
+    /** Request must come from an existing recovery attempt. Never interpret an
+     * error as non-commit. This isolated adapter intentionally returns no evidence flag.
+     */
+    fun lookup(request: ByteArray): Result {
+        if (open == null || !current() || request.size !in 1..4096 ||
+            !used.compareAndSet(false,true)) return Result.NotSent
+        val body = request.copyOf()
+        var conn: HttpsURLConnection? = null
+        try {
+            val fields = try { requestFields(body) } catch (_: Exception) { return Result.NotSent }
+            if (!current()) return Result.NotSent
+            val connection = requireNotNull(open)(target)
+            conn = connection
+            if (connection.url.toExternalForm() != target.toExternalForm()) return Result.NotSent
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 30_000
+            connection.useCaches = false
+            connection.requestMethod = "POST"
+            connection.setRequestProperty("Authorization", "Bearer " + session.accessToken)
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Cache-Control", "no-store")
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            connection.doOutput = true
+            connection.setFixedLengthStreamingMode(body.size)
+            if (!current()) return Result.NotSent
+            connection.outputStream.use { it.write(body) }
+            if (connection.responseCode != 200 ||
+                !connection.contentType.orEmpty().equals("application/json",ignoreCase=true) ||
+                (!connection.contentEncoding.isNullOrBlank() &&
+                    !connection.contentEncoding.equals("identity",ignoreCase=true))) return Result.Unconfirmed
+            val length = connection.contentLengthLong
+            if (length !in 1L..4096L) return Result.Unconfirmed
+            val bytes = connection.inputStream.use { input ->
+                val output = ByteArrayOutputStream(length.toInt())
+                val buffer = ByteArray(1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n == -1) break
+                    if (n <= 0 || n > length-output.size()) return Result.Unconfirmed
+                    output.write(buffer,0,n)
+                }
+                output.toByteArray()
+            }
+            try {
+                if (bytes.size.toLong()!=length || bytes.any { it.toInt() !in 0..127 || it.toInt()==92 } ||
+                    !current()) return Result.Unconfirmed
+                val expected = fields + mapOf("result" to "committed",
+                    "revision" to ((fields["expected_revision"] as String).toLong()+1).toString())
+                if (StrictCloudJson.parse(bytes)!=expected || !current()) return Result.Unconfirmed
+                return Result.Correlated(bytes)
+            } finally { bytes.fill(0) }
+        } catch (_: Exception) {
+            return Result.Unconfirmed
+        } finally {
+            body.fill(0)
+            try { conn?.disconnect() } catch (_: Exception) { /* never log private details */ }
+        }
+    }
+}
