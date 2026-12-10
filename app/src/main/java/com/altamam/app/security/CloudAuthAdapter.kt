@@ -2,6 +2,16 @@ package com.altamam.app.security
 
 import java.util.UUID
 
+/** Correlation metadata for the trusted, synthetic recovery composition.
+ * Not authentication, authorization, a sendable request or a receipt. */
+internal class OrdinaryEditReservation internal constructor(
+    val organizationId: UUID, val actorId: UUID, val sessionId: UUID,
+    val employeeId: UUID, val day: java.time.LocalDate, val ticketId: UUID,
+    val baseRevision: Long, val statusId: UUID
+) {
+    override fun toString() = "OrdinaryEditReservation(redacted)"
+}
+
 /** Disconnected worker-thread auth coordinator. No database writes, UI activation or token storage.
  * A server-confirmed identity is not an authorization decision; membership/session checks remain server-side.
  */
@@ -85,6 +95,9 @@ internal class CloudAuthAdapter(
         val employee: UUID, val day: java.time.LocalDate, val client: AttendanceEditClient
     ) {
         var opened: AttendanceEditClient.Ticket? = null
+        var reserveRecovery: ((OrdinaryEditReservation) -> Boolean)? = null
+        var reviewDay: (() -> java.time.LocalDate)? = null
+        var reviewedStatus: UUID? = null
     }
 
     /** No default network opener, UI activation or durable outbox. The trusted
@@ -188,9 +201,25 @@ internal class CloudAuthAdapter(
                 } || !editCurrent(flow)) {
                 AttendanceEditClient.Result.NotSent
             } else {
-                reachedGateway = true
-                if (status == null) binding.client.begin(binding.employee, binding.day)
-                else binding.client.submit(requireNotNull(binding.opened), status)
+                val recovery = binding.reserveRecovery
+                val opened = binding.opened
+                // This guard runs only for a reviewed save, after fresh identity/scope
+                // checks and before the transport sees the submit request.
+                val reserved = if (status == null || recovery == null) true else {
+                    val session = editSessionId(old)
+                    session != null && opened != null &&
+                        binding.reviewedStatus == status &&
+                        binding.reviewDay?.invoke() == binding.day &&
+                        recovery(OrdinaryEditReservation(binding.organization, old.userId, session,
+                            opened.employeeId, opened.day, opened.ticketId, opened.baseRevision, status)) &&
+                        binding.reviewDay?.invoke() == binding.day
+                }
+                if (!reserved || !editCurrent(flow)) AttendanceEditClient.Result.NotSent
+                else {
+                    reachedGateway = true
+                    if (status == null) binding.client.begin(binding.employee, binding.day)
+                    else binding.client.submit(requireNotNull(opened), status)
+                }
             }
         } catch (_: Exception) {
             if (reachedGateway) AttendanceEditClient.Result.Unconfirmed else AttendanceEditClient.Result.NotSent
@@ -313,6 +342,25 @@ internal class CloudAuthAdapter(
         val flow = prepareAttendanceEdit(checked.board.organizationId, checked.board.role,
             checked.employee.id, checked.day, approvedOrigin, open) ?: return null
         return ReviewedAttendanceEdit(checked, flow, officialToday)
+    }
+
+    /** Isolated composition with mandatory durable reservation before submit.
+     * The callback must persist the exact operation in the current account's
+     * recovery store and return true only after successful persistence. It
+     * receives no token; it must not transmit or infer settlement.
+     * Existing non-recoverable composition remains synthetic-test-only.
+     */
+    @Synchronized fun prepareRecoverableReviewedEdit(review: DailyEditReview, approvedOrigin: String,
+        officialToday: () -> java.time.LocalDate,
+        reserve: (OrdinaryEditReservation) -> Boolean,
+        open: ((java.net.URL) -> javax.net.ssl.HttpsURLConnection)? = null
+    ): ReviewedAttendanceEdit? {
+        val prepared = prepareReviewedEdit(review, approvedOrigin, officialToday, open) ?: return null
+        val binding = checkNotNull(editBinding)
+        binding.reserveRecovery = reserve
+        binding.reviewDay = officialToday
+        binding.reviewedStatus = review.desired.id
+        return prepared
     }
 
     /** Cached identity for diagnostics only. Never use it to authorize a cloud operation. */

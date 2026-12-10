@@ -91,6 +91,17 @@ internal class AttendanceMutationSession private constructor(
                 else queue.reserveOrdinaryReview(key, baseRevision, statusId, context, today)
             }
         }
+        /** Bind the guarded synthetic adapter's exact opened ticket to this
+         * account/session before durable reservation. Evidence remains supplied
+         * by the trusted composition; never manufacture it from a gateway reply.
+         */
+        fun reserveBoundOrdinaryReview(reservation: OrdinaryEditReservation,
+            context: P.WriteContext?, today: LocalDate): Boolean = access {
+            if (reservation.sessionId != sessionId || reservation.ticketId == UUID(0, 0) ||
+                context?.actorId != reservation.actorId) false
+            else reserveOrdinaryReview(P.Key(reservation.organizationId, reservation.employeeId, reservation.day),
+                reservation.baseRevision, reservation.statusId, context, today)
+        }
         fun snapshot(key: P.Key) = access { queue.snapshot(key) }
         fun keys() = access { queue.keys() }
         fun recoveryRequests() = access { queue.recoveryRequests() }
