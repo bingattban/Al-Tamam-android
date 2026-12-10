@@ -27,10 +27,10 @@ class DB:
     def cursor(self): return self
     def execute(self,sql,args=()):
         self.events.append(sql); self.last=sql
-        if sql==g.RECEIPT_SQL: self.args=args
+        if sql in (g.RECEIPT_SQL,g.RESTRICTED_RECEIPT_SQL): self.args=args
     def fetchone(self):
         if self.last==g.DURABILITY_SQL: return (self.fail!='durability',)
-        if self.last==g.RECEIPT_SQL: return (self.receipt,)
+        if self.last in (g.RECEIPT_SQL,g.RESTRICTED_RECEIPT_SQL): return (self.receipt,)
         raise AssertionError('unexpected query')
     def close(self): self.events.append('close')
     def rollback(self): self.events.append('rollback')
@@ -39,11 +39,11 @@ class DB:
         if self.fail=='commit': raise OSError('private')
 
 class ReceiptGateway(unittest.TestCase):
-    def call(self,req,db,raw=None,actor=None):
+    def call(self,req,db,raw=None,actor=None,restricted=False):
         return json.loads(g.lookup(json.dumps(req).encode() if raw is None else raw,'token',
             issuer=ISSUER,verify_jwt=lambda token,issuer:dict(iss=issuer,
             sub=actor or req['actor_user_id'],session_id=req['session_id'],
-            role='authenticated',is_anonymous=False),connect=lambda:db))
+            role='authenticated',is_anonymous=False),connect=lambda:db,restricted_execution=restricted))
 
     def test_exact_receipt_only_after_commit(self):
         req=request(); db=DB(req)
@@ -83,5 +83,38 @@ class ReceiptGateway(unittest.TestCase):
             db=DB(req,fail)
             with self.assertRaises(g.ReceiptUnconfirmed): self.call(req,db)
             self.assertIn('rollback',db.events)
+
+    def test_restricted_lookup_never_falls_back(self):
+        req=request(); db=DB(req)
+        self.assertEqual(self.call(req,db,restricted=True),dict(req,result='committed',revision='1'))
+        self.assertEqual(db.events.count(g.RESTRICTED_RECEIPT_SQL),1)
+        self.assertNotIn(g.RECEIPT_SQL,db.events)
+        db=DB(req); db.receipt=None
+        with self.assertRaises(g.ReceiptUnconfirmed):
+            self.call(req,db,restricted=True)
+        self.assertNotIn(g.RECEIPT_SQL,db.events)
+        self.assertEqual(db.events.count(g.RESTRICTED_RECEIPT_SQL),1)
+        db=DB(req)
+        with self.assertRaises(g.ReceiptUnconfirmed):
+            self.call(req,db,restricted='true')
+        self.assertEqual(db.events,[])
+        db=DB(req)
+        with self.assertRaises(g.ReceiptUnconfirmed):
+            self.call(dict(req,restricted_execution='false'),db,restricted=True)
+        self.assertEqual(db.events,[])
+
+    def test_wrapper_is_disposable_and_adds_no_table_rights(self):
+        from pilot_edit_execution_candidate import (RECEIPT, RECEIPT_DEFINITION,
+            extension_statements, extension_cleanup, DEPENDENCIES, POSTFLIGHT)
+        from pilot_execution_candidate import DEPENDENCIES as BASE
+        self.assertIn('at_private.lookup_attendance_receipt(uuid,jsonb,text,uuid,date,bigint,text,text)',BASE)
+        self.assertNotIn('at_private.lookup_attendance_receipt(uuid,jsonb,text,uuid,date,bigint,text,text)',DEPENDENCIES)
+        self.assertIn('return at_private.lookup_attendance_receipt(',RECEIPT_DEFINITION)
+        self.assertIn("session_user<>'altamam_fence_gateway'",RECEIPT_DEFINITION)
+        self.assertIn(RECEIPT_DEFINITION,extension_statements())
+        self.assertIn('grant execute on function '+RECEIPT+' to altamam_fence_gateway',extension_statements())
+        self.assertIn('drop function '+RECEIPT,extension_cleanup())
+        self.assertIn(RECEIPT,POSTFLIGHT)
+        self.assertIn("revoke all on function "+RECEIPT+" from public,anon,authenticated,service_role,supabase_auth_admin",extension_statements())
 
 if __name__=='__main__': unittest.main()
