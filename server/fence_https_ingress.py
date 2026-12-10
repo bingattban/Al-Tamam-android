@@ -63,7 +63,7 @@ def read_frame(sock, *, authority, deadline, expected_path=PATH):
     method, target, _ = request
     if method != 'POST':
         raise FrameRejected(405)
-    if expected_path not in (PATH, '/v1/attendance/edit') or target != expected_path:
+    if expected_path not in (PATH, '/v1/attendance/edit', '/v1/attendance/receipt') or target != expected_path:
         raise FrameRejected(404)
     if len(lines)-1 > MAX_HEADERS:
         raise FrameRejected()
