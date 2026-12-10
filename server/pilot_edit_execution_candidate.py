@@ -83,14 +83,14 @@ end; $$;
 RECEIPT_DEFINITION = """
 create function at_pilot_exec.receipt_lookup(p_org uuid,p_claims jsonb,p_issuer text,
     p_employee uuid,p_day date,p_expected bigint,p_digest text,p_operation text)
-returns jsonb language plpgsql volatile security definer set search_path='' as $
+returns jsonb language plpgsql volatile security definer set search_path='' as $$
 begin
     if session_user<>'altamam_fence_gateway' then
         raise exception 'pilot login required' using errcode='42501';
     end if;
     return at_private.lookup_attendance_receipt(p_org,p_claims,p_issuer,p_employee,
         p_day,p_expected,p_digest,p_operation);
-end; $;
+end; $$;
 """
 FIXTURE_GUARD = """
 do $fixture$
