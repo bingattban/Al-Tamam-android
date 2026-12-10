@@ -66,7 +66,10 @@ def lookup(body, token, *, issuer, verify_jwt, connect):
         require(connection.autocommit is False)
         cursor = connection.cursor()
         try:
-            cursor.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY')
+            # Existing authorization uses SELECT FOR SHARE row locks. PostgreSQL
+            # READ ONLY forbids these; the logical read-only contract is enforced
+            # by the fixed receipt function, not a transaction mode.
+            cursor.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
             for setting in TRANSACTION_POLICY:
                 cursor.execute(setting)
             cursor.execute(DURABILITY_SQL)
