@@ -244,6 +244,104 @@ internal class CloudAuthAdapter(
     }
 
 
+    /** Isolated recovery read. Hold the same Auth ticket before, during and after
+     * the single gateway request. An approved origin and opener must be supplied
+     * explicitly; correlated bytes are not independent channel evidence.
+     */
+    fun readAttendanceReceipt(organization: UUID, role: CloudSessionPreflight.MembershipRole,
+        employee: UUID, request: ByteArray, approvedOrigin: String,
+        recoveryCurrent: () -> Boolean,
+        open: ((java.net.URL) -> javax.net.ssl.HttpsURLConnection)? = null
+    ): AttendanceReceiptClient.Result {
+        fun recoveryLive(): Boolean = try { recoveryCurrent() } catch (_: Exception) { false }
+        if (open == null || organization == UUID(0,0) || employee == UUID(0,0) ||
+            request.size !in 1..4096 || !recoveryLive()) return AttendanceReceiptClient.Result.NotSent
+        val body = request.copyOf()
+        try {
+            val fields = try { StrictCloudJson.parse(body) } catch (_: Exception) {
+                return AttendanceReceiptClient.Result.NotSent
+            }
+            if (fields["organization_id"] != organization.toString() ||
+                fields["employee_id"] != employee.toString() ||
+                fields["protocol"] != "attendance-receipt-v1" || fields["action"] != "lookup")
+                return AttendanceReceiptClient.Result.NotSent
+            val reserved = synchronized(this) {
+                val old = active ?: return AttendanceReceiptClient.Result.NotSent
+                val verified = activeVerifiedAt ?: return AttendanceReceiptClient.Result.NotSent
+                if (pending != null || editBinding != null || activeOrganizationId != organization)
+                    return AttendanceReceiptClient.Result.NotSent
+                val now = elapsedMs()
+                if (now < verified || !old.usableAt(now)) {
+                    clear()
+                    return AttendanceReceiptClient.Result.NotSent
+                }
+                val sid = editSessionId(old) ?: return AttendanceReceiptClient.Result.NotSent
+                if (fields["actor_user_id"] != old.userId.toString() ||
+                    fields["session_id"] != sid.toString()) return AttendanceReceiptClient.Result.NotSent
+                val ticket = begin() ?: return AttendanceReceiptClient.Result.NotSent
+                Triple(old, sid, ticket)
+            }
+            val (old, sid, ticket) = reserved
+            var last = ticket.verifiedAt ?: Long.MAX_VALUE
+            var attempted = false
+            var scopeConfirmed = false
+            fun authLive(): Boolean = synchronized(this) {
+                val now = elapsedMs()
+                pending === ticket && !ticket.cancelled && ticket.previous === old &&
+                    ticket.organizationId == organization && now >= last && old.usableAt(now)
+            }
+            fun current(): Boolean = authLive() && recoveryLive()
+            fun observe(req: CloudServerConfig.AuthRequest, check: (ByteArray) -> Boolean): Boolean {
+                if (!current()) return false
+                val before = elapsedMs()
+                if (before < last || !old.usableAt(before)) return false
+                val accepted = when (val reply = send(req, null)) {
+                    is CloudAuthTransport.Result.Rejected -> false
+                    is CloudAuthTransport.Result.Reply -> try {
+                        reply.status == 200 && check(reply.json)
+                    } finally { reply.json.fill(0) }
+                }
+                val received = elapsedMs()
+                if (!accepted || received < before || !old.usableAt(received) || !current()) return false
+                last = received
+                return true
+            }
+            fun scope(): Boolean =
+                observe(requireNotNull(config.authRequest(CloudServerConfig.AuthRoute.CURRENT_USER, old.accessToken))) {
+                    CloudSessionPreflight.matchesCurrentUser(it, old)
+                } && observe(requireNotNull(config.membershipRequest(organization, old.userId, old.accessToken))) {
+                    CloudSessionPreflight.parseMembership(it, organization, old.userId) == role
+                } && observe(requireNotNull(config.employeeIdentityRequest(organization, employee, old.accessToken))) {
+                    CloudSessionPreflight.parseEmployeeVisibility(it, organization, employee) == true
+                }
+            val result = try {
+                val client = AttendanceReceiptClient(approvedOrigin,
+                    AttendanceEditClient.Session(organization, old.userId, sid, old.accessToken),
+                    ::current, open)
+                if (!scope() || !current()) AttendanceReceiptClient.Result.NotSent
+                else {
+                    attempted = true
+                    val reply = client.lookup(body)
+                    // Even a correlated response must survive a fresh Auth/scope read.
+                    scopeConfirmed = scope() && current()
+                    if (scopeConfirmed) reply else AttendanceReceiptClient.Result.Unconfirmed
+                }
+            } catch (_: Exception) {
+                if (attempted) AttendanceReceiptClient.Result.Unconfirmed else AttendanceReceiptClient.Result.NotSent
+            }
+            val recoveryStillLive = recoveryLive()
+            return synchronized(this) {
+                val accepted = scopeConfirmed && recoveryStillLive && authLive()
+                val finished = finish(ticket, old.takeIf { accepted },
+                    if (accepted) Result.MembershipObserved(organization, old.userId, role)
+                    else Result.Rejected(Failure.CANCELLED), last)
+                if (finished is Result.MembershipObserved) result
+                else if (attempted) AttendanceReceiptClient.Result.Unconfirmed
+                else AttendanceReceiptClient.Result.NotSent
+            }
+        } finally { body.fill(0) }
+    }
+
     /** Immutable review of a row from the last successful daily observation.
      * Review does not grant write permission or imply a database snapshot. */
     internal class DailyEditReview internal constructor(
