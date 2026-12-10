@@ -129,6 +129,48 @@ internal class AttendanceMutationSession private constructor(
                 if (hasPendingOverride(attempt.lookup.key)) null
                 else AttendanceFenceWire.decodeReceipt(attempt, channel, status, contentType, body))
         }
+
+        /** Isolated composition of one explicit recovery attempt with a trusted
+         * transport and independent channel-evidence provider. External callbacks
+         * run outside the store monitor. Neither HTTP success nor echoed fields
+         * establishes authenticated/post-commit evidence by itself.
+         */
+        fun recoverReceipt(key: P.Key, entryId: UUID,
+            readContext: () -> Q.ReadContext?,
+            exchange: (ByteArray, () -> Boolean) -> ByteArray?,
+            verifyChannel: (AttendanceFenceWire.ReceiptAttempt, ByteArray) -> AttendanceFenceWire.VerifiedChannel?
+        ): Boolean {
+            fun current(): Boolean = synchronized(owner) { owner.active === this }
+            fun context(): Q.ReadContext? = try { readContext() } catch (_: Exception) { null }
+            if (!current()) return false
+            val before = context() ?: return false
+            val attempt = synchronized(owner) {
+                if (owner.active !== this) null else beginReceiptLookup(key, entryId, before)
+            } ?: return false
+            val request = AttendanceFenceWire.receiptRequest(attempt)
+            var response: ByteArray? = null
+            var channel: AttendanceFenceWire.VerifiedChannel? = null
+            try {
+                if (current()) {
+                    val received = exchange(request, ::current)
+                    if (received != null && received.size in 1..AttendanceFenceWire.MAX_BYTES && current()) {
+                        response = received.copyOf()
+                        // The verifier sees a copy, not the snapshot later reconciled.
+                        channel = verifyChannel(attempt, response.copyOf())
+                    }
+                }
+            } catch (_: Exception) {
+                channel = null
+            } finally { request.fill(0) }
+            try {
+                val after = if (current()) context() else null
+                return synchronized(owner) {
+                    if (owner.active !== this) false
+                    else reconcileReceiptReply(attempt, after, channel, 200, "application/json",
+                        response ?: ByteArray(0))
+                }
+            } finally { response?.fill(0) }
+        }
         fun beginFence(key: P.Key, entryId: UUID, context: Q.FenceContext) = access {
             // A legacy overlapping override might share the server fence identity.
             // Resolve it through its own receipt path before permitting cancellation.
