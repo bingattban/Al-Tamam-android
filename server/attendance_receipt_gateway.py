@@ -12,6 +12,7 @@ from fence_gateway import (COMMON, IDENTITY, MAX_BYTES, TRANSACTION_POLICY,
 from attendance_edit_gateway import RECEIPT_SQL, one
 
 PROTOCOL = 'attendance-receipt-v1'
+RESTRICTED_RECEIPT_SQL = RECEIPT_SQL.replace('at_private.lookup_attendance_receipt', 'at_pilot_exec.receipt_lookup')
 
 
 class ReceiptUnconfirmed(Exception):
@@ -47,10 +48,11 @@ def map_receipt(req, receipt):
     return data
 
 
-def lookup(body, token, *, issuer, verify_jwt, connect):
-    """Owner-reference disposable integration only. No fallback or retries."""
+def lookup(body, token, *, issuer, verify_jwt, connect, restricted_execution=False):
+    """Disposable integration only. Mode selected by trusted composition, never request input."""
     connection = None
     try:
+        require(type(restricted_execution) is bool)
         req = parse_request(body)
         require(type(issuer) is str and re.fullmatch(r'https://[A-Za-z0-9.-]+/auth/v1', issuer))
         require(type(token) is str and 0 < len(token) <= 32768)
@@ -74,7 +76,8 @@ def lookup(body, token, *, issuer, verify_jwt, connect):
                 cursor.execute(setting)
             cursor.execute(DURABILITY_SQL)
             require(one(cursor) is True)
-            cursor.execute(RECEIPT_SQL, (req['organization_id'], claims_json, issuer,
+            cursor.execute(RESTRICTED_RECEIPT_SQL if restricted_execution else RECEIPT_SQL,
+                (req['organization_id'], claims_json, issuer,
                 req['employee_id'], req['official_date'], int(req['expected_revision']),
                 req['content_digest'], req['operation_id']))
             data = map_receipt(req, one(cursor))
