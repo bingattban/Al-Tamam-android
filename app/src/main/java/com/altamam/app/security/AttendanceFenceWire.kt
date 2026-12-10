@@ -73,6 +73,48 @@ internal object AttendanceFenceWire {
         }
         return outcome?.takeIf { channel.consume() }
     }
+    /** Separate read-only receipt contract. A missing or denied receipt is
+     * indistinguishable from an unverifiable response; it is never a fence. */
+    class ReceiptAttempt internal constructor(internal val lookup: Q.Lookup, val sessionId: UUID) {
+        override fun toString() = "ReceiptAttempt(redacted)"
+    }
+    private fun receiptIdentity(a: ReceiptAttempt): Map<String, String> = linkedMapOf(
+        "protocol" to "attendance-receipt-v1", "action" to "lookup",
+        "request_id" to a.lookup.nonce.toString(), "session_id" to a.sessionId.toString(),
+        "organization_id" to a.lookup.key.organizationId.toString(),
+        "actor_user_id" to a.lookup.actorId.toString(), "employee_id" to a.lookup.key.employeeId.toString(),
+        "official_date" to a.lookup.key.officialDate.toString(), "operation_id" to a.lookup.operationId,
+        "content_digest" to a.lookup.digest, "expected_revision" to a.lookup.expectedRevision
+    )
+    fun receiptRequest(a: ReceiptAttempt): ByteArray = receiptIdentity(a)
+        .entries.joinToString(",", "{", "}") { (k,v) -> "\"$k\":\"$v\"" }.toByteArray(Charsets.US_ASCII)
+
+    /** Trusted transport must supply authenticated, committed read evidence
+     * for this exact response. No evidence is inferred from HTTP status or JSON. */
+    fun decodeReceipt(a: ReceiptAttempt, channel: VerifiedChannel?, status: Int,
+        contentType: String?, body: ByteArray): Q.Receipt? {
+        val l = a.lookup
+        if (channel == null || channel.authenticated != P.Evidence.CONFIRMED ||
+            channel.postCommit != P.Evidence.CONFIRMED || channel.sessionId != a.sessionId ||
+            channel.account.organizationId != l.key.organizationId || channel.account.actorId != l.actorId ||
+            status != 200 || !contentType.orEmpty().equals("application/json", ignoreCase = true) ||
+            body.size !in 1..MAX_BYTES) return null
+        val snapshot = body.copyOf()
+        if (!channel.matches(l.nonce, snapshot)) return null
+        val fields = parse(snapshot, 13) ?: return null
+        val expected = receiptIdentity(a)
+        if (fields.keys != expected.keys + setOf("result", "revision") ||
+            expected.any { (k,v) -> fields[k] != v } || fields["result"] != "committed") return null
+        val old = l.expectedRevision.toLongOrNull() ?: return null
+        if (old < 0 || old == Long.MAX_VALUE || old.toString() != l.expectedRevision ||
+            !l.digest.matches(Regex("[0-9a-f]{64}")) ||
+            P.operationId(l.key,l.expectedRevision,l.digest) != l.operationId ||
+            fields["revision"] != (old + 1).toString()) return null
+        if (!channel.consume()) return null
+        return Q.Receipt(l.key,l.operationId,P.Content.Present(l.digest),(old+1).toString(),
+            l.actorId,l.expectedRevision,P.Evidence.CONFIRMED)
+    }
+
     // Separate protocol: a generic attendance receipt cannot settle an override ticket.
     sealed interface OverrideOutcome {
         class Committed internal constructor(val receipt: Q.Receipt) : OverrideOutcome
