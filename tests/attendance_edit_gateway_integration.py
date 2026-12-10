@@ -77,31 +77,31 @@ def run(connect, *, issuer, verifier, sign, root_claims, admin_claims, org,
     updated=call(update,root_claims)
     check(updated['result']=='committed' and updated['revision']=='2','Existing attendance update failed')
     check(snapshot()==((2,update['status_id']),saved[1]+1),'Updated attendance or receipt mismatch')
-    # Owner-reference receipt adapter has no limited-login wrapper yet.
-    if execution_connect is None:
-        from attendance_receipt_gateway import lookup, ReceiptUnconfirmed, PROTOCOL as RECEIPT_PROTOCOL
-        lookup_req = {k:req[k] for k in ('organization_id','actor_user_id','session_id',
-            'employee_id','official_date','expected_revision','content_digest','operation_id')}
-        lookup_req.update(protocol=RECEIPT_PROTOCOL,action='lookup',request_id=str(uuid4()))
-        def read_receipt(request, claims):
-            return json.loads(lookup(json.dumps(request).encode(),sign(claims),
-                issuer=issuer,verify_jwt=verifier,connect=connect))
-        final = snapshot()
-        receipt = read_receipt(lookup_req,root_claims)
-        check(receipt==dict(lookup_req,result='committed',revision=committed['revision']),
-              'Historical committed receipt not recovered after later revision')
-        foreign = dict(lookup_req,actor_user_id=admin_claims['sub'],session_id=admin_claims['session_id'])
-        missing = dict(lookup_req,content_digest=digest('attendance-status-v1',str(uuid4())))
-        missing['operation_id']=digest('attendance-sync-v1',org,employee,missing['official_date'],
-            missing['expected_revision'],missing['content_digest'])
-        for request, claims in ((foreign,admin_claims),(missing,root_claims),(lookup_req,admin_claims)):
-            try:
-                read_receipt(request,claims)
-            except ReceiptUnconfirmed:
-                pass
-            else:
-                raise RuntimeError('Unowned or missing receipt acknowledged')
-        check(snapshot()==final,'Receipt lookup changed attendance or receipt count')
-        print('PASS: real owner-reference receipt recovery, missing/foreign denial and no mutation',flush=True)
+    # Use the same explicitly selected principal as the edit adapter.
+    from attendance_receipt_gateway import lookup, ReceiptUnconfirmed, PROTOCOL as RECEIPT_PROTOCOL
+    lookup_req = {k:req[k] for k in ('organization_id','actor_user_id','session_id',
+        'employee_id','official_date','expected_revision','content_digest','operation_id')}
+    lookup_req.update(protocol=RECEIPT_PROTOCOL,action='lookup',request_id=str(uuid4()))
+    def read_receipt(request, claims):
+        return json.loads(lookup(json.dumps(request).encode(),sign(claims),
+            issuer=issuer,verify_jwt=verifier,connect=execution,
+            restricted_execution=execution_connect is not None))
+    final = snapshot()
+    receipt = read_receipt(lookup_req,root_claims)
+    check(receipt==dict(lookup_req,result='committed',revision=committed['revision']),
+          'Historical committed receipt not recovered after later revision')
+    foreign = dict(lookup_req,actor_user_id=admin_claims['sub'],session_id=admin_claims['session_id'])
+    missing = dict(lookup_req,content_digest=digest('attendance-status-v1',str(uuid4())))
+    missing['operation_id']=digest('attendance-sync-v1',org,employee,missing['official_date'],
+        missing['expected_revision'],missing['content_digest'])
+    for request, claims in ((foreign,admin_claims),(missing,root_claims),(lookup_req,admin_claims)):
+        try:
+            read_receipt(request,claims)
+        except ReceiptUnconfirmed:
+            pass
+        else:
+            raise RuntimeError('Unowned or missing receipt acknowledged')
+    check(snapshot()==final,'Receipt lookup changed attendance or receipt count')
+    print('PASS: real receipt recovery, missing/foreign denial and no mutation',flush=True)
     print('PASS: real edit adapter commit, rollback, replay, role conflict and update'
           + (' under limited login' if execution_connect is not None else ' under owner reference'),flush=True)
