@@ -69,7 +69,7 @@ fun main() {
         encode(envelope-"signature"),encode(envelope+("extra" to "bad")),
         encode(envelope+("signature" to base64(proof.copyOf(383)))),
         encode(envelope+("signature" to "!".repeat(512))),
-        encode(envelope+("receipt" to base64(raw).trimEnd('='))+"x"),
+        encode(envelope+("receipt" to (base64(raw)+"="))),
         encode(envelope+("receipt" to base64(raw.toString(Charsets.US_ASCII)
             .replace("\"revision\":\"1\"","\"revision\":\"2\"").toByteArray()))),
         encode(envelope).dropLast(1)+",\"signature\":\""+base64(proof)+"\"}")){
