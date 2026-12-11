@@ -38,6 +38,33 @@ class EvidenceReviewTests(unittest.TestCase):
         self.put('SHA256SUMS.txt', '\n'.join('a'*64+'  '+p for p in APK_PATHS))
         self.put('instrumentation.log', '\n'.join([*('INSTRUMENTATION_STATUS: altamam_stage='+s for s in STAGES), *('PASS_STAGE: '+s for s in STAGES), 'PASS: fresh V8, corruption preservation', 'INSTRUMENTATION_CODE: -1']))
 
+        for phase in ('prepare', 'verify'):
+            self.put('restart-'+phase+'.log', 'PASS_RESTART: '+phase+'\nINSTRUMENTATION_CODE: -1\n')
+
+    def test_restart_evidence_is_required_and_hashed(self):
+        self.android()
+        report = review(self.root, self.evidence, 'android')
+        for phase in ('prepare', 'verify'):
+            name = 'restart-'+phase+'.log'
+            self.assertEqual(report['evidence_sha256'][name], hashlib.sha256((self.evidence/name).read_bytes()).hexdigest())
+        self.assertFalse(report['independently_verified'])
+        self.assertFalse(report['phase_closed'])
+        for phase in ('prepare', 'verify'):
+            for bad in ('', 'PASS_RESTART: prepare\nINSTRUMENTATION_CODE: 0\n',
+                        'PASS_RESTART: '+phase+'\nPASS_RESTART: '+phase+'\nINSTRUMENTATION_CODE: -1\n',
+                        'PASS_RESTART: '+phase+'\nINSTRUMENTATION_CODE: -1\nINSTRUMENTATION_CODE: 0\n',
+                        'PASS_RESTART: '+phase+'\nINSTRUMENTATION_CODE: -1\nFAIL: later\n',
+                        'PASS_RESTART: '+phase+'\nINSTRUMENTATION_CODE: -1\nINSTRUMENTATION_ABORTED\n'):
+                with self.subTest(phase=phase, bad=bad):
+                    self.android()
+                    self.put('restart-'+phase+'.log', bad)
+                    with self.assertRaises(ValueError):
+                        review(self.root, self.evidence, 'android')
+            self.android()
+            (self.evidence/('restart-'+phase+'.log')).unlink()
+            with self.assertRaises(OSError):
+                review(self.root, self.evidence, 'android')
+
     def test_complete_unsigned_reports_never_authorize(self):
         for mode, setup in [('android', self.android), ('postgresql', self.db)]:
             setup()
