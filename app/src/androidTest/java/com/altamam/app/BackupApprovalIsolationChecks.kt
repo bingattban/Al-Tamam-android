@@ -28,7 +28,7 @@ internal object BackupApprovalIsolationChecks {
         check(!keys.containsAlias(Approval.ALIAS))
         val org = UUID.randomUUID()
         val accounts = listOf(Q.AccountScope(org,UUID.randomUUID()),Q.AccountScope(org,UUID.randomUUID()))
-        val identities = accounts.map(K::accountIdentity)
+        val identities = accounts.map { K.accountIdentity(it) }
         val aliases = identities.map { "altamam_attendance_baseline_v1_$it" }
         val files = identities.map { File(folder,"$it.baseline") }
         val suffixes = listOf(".baseline",".baseline.lock",".provision.lock")
