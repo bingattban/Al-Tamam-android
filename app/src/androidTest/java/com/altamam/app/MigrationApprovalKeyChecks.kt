@@ -59,6 +59,23 @@ internal object MigrationApprovalKeyChecks {
             check(record.readBytes().contentEquals(incomplete))
             record.writeBytes(original)
             K(context).requireApprovedPlan(scope,p){}
+
+            // Missing file with a surviving key must never be treated as fresh.
+            check(record.delete())
+            check(K(context).inspectPlan(scope,p){} == K.LocalState.INVALID_OR_INCOMPLETE)
+            reject { K(context).requireApprovedPlan(scope,p){} }
+            reject { K(context).initializePlan(scope,p){} }
+            check(!record.exists() && keys().containsAlias(K.ALIAS))
+            record.writeBytes(original)
+            // A separately pinned but different source cannot approve this record.
+            reject { K(context).requireApprovedPlan(scope.copy(sourceLineage=UUID(91,92)),p){} }
+            val altered = original.copyOf()
+            altered[altered.lastIndex]=(altered.last().toInt() xor 1).toByte()
+            record.writeBytes(altered)
+            reject { K(context).requireApprovedPlan(scope,p){} }
+            check(record.readBytes().contentEquals(altered))
+            record.writeBytes(original)
+            check(K(context).inspectPlan(scope,p){} == K.LocalState.MATCHING)
             keys().deleteEntry(K.ALIAS) // simulate loss in isolated test only
             reject { K(context).requireApprovedPlan(scope,p){} }
             reject { K(context).initializePlan(scope,p){} }
