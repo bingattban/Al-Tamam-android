@@ -225,6 +225,76 @@ internal class AttendanceMutationSession private constructor(
                 null -> queue.reconcileFenceCommitted(attempt, context, sessionId, null)
             }
         }
+
+        private val baselineInFlight = mutableSetOf<UUID>()
+
+        /** Complete an acknowledged ordinary operation only after independent
+         * local/remote reads and a durable common-baseline write/readback.
+         * The trusted adapter must bind all observations to the current account,
+         * persist atomically and honor the current callback before committing.
+         * No attendance overwrite, superseded revision settlement or retry.
+         */
+        fun completeAcknowledgedBaseline(key: P.Key, entryId: UUID,
+            readContext: () -> Q.ReadContext?,
+            readLocal: () -> P.Observation?,
+            readRemote: () -> P.Remote?,
+            persistBaseline: (P.Remote, () -> Boolean) -> Boolean,
+            readBaseline: () -> P.Remote?
+        ): Boolean {
+            fun current(): Boolean = synchronized(owner) { owner.active === this }
+            val candidate = synchronized(owner) {
+                if (owner.active !== this || entryId in baselineInFlight) null
+                else access {
+                    if (hasPendingOverride(key)) null
+                    else queue.recoveryRequests().singleOrNull {
+                        it.key == key && it.entryId == entryId &&
+                            it.action == Q.RecoveryAction.VERIFY_BASELINE
+                    }?.also { baselineInFlight.add(entryId) }
+                }
+            } ?: return false
+            try {
+                val revision = candidate.acknowledgedRevision ?: return false
+                val old = candidate.expectedRevision.toLongOrNull() ?: return false
+                if (old !in 0 until Long.MAX_VALUE || old.toString() != candidate.expectedRevision ||
+                    revision != (old + 1).toString()) return false
+                val content = P.Content.Present(candidate.digest)
+                fun validContext(c: Q.ReadContext?): Boolean = c != null &&
+                    c.key == key && c.operationId == candidate.operationId &&
+                    c.actorId == candidate.actorId && c.session == P.Evidence.CONFIRMED &&
+                    c.scope == P.Evidence.CONFIRMED
+                fun matches(o: P.Observation?): Boolean = o != null && o.key == key && o.content == content
+                fun matchesRemote(r: P.Remote?): Boolean =
+                    r != null && r.revision == revision && matches(r.observation)
+                val remote: P.Remote
+                val baseline: P.Remote
+                val after: Q.ReadContext?
+                try {
+                    if (!current() || !validContext(readContext()) || !current() ||
+                        !matches(readLocal()) || !current()) return false
+                    val observed = readRemote() ?: return false
+                    if (!matchesRemote(observed) || !current() ||
+                        !validContext(readContext()) || !current()) return false
+                    if (!persistBaseline(observed, ::current) || !current()) return false
+                    baseline = readBaseline() ?: return false
+                    if (!matchesRemote(baseline) || !current() ||
+                        !matches(readLocal()) || !current()) return false
+                    remote = readRemote() ?: return false
+                    if (!matchesRemote(remote) || !current()) return false
+                    after = readContext()
+                    if (!validContext(after)) return false
+                } catch (_: Exception) { return false }
+                return synchronized(owner) {
+                    if (owner.active !== this) false
+                    else access {
+                        if (hasPendingOverride(key)) false
+                        else queue.removeAcknowledged(key, entryId, baseline.observation, remote, after)
+                    }
+                }
+            } finally {
+                synchronized(owner) { baselineInFlight.remove(entryId) }
+            }
+        }
+
         fun removeTerminal(key: P.Key, entryId: UUID) = access { queue.removeTerminal(key, entryId) }
         fun removeAcknowledged(key: P.Key, entryId: UUID, baseline: P.Observation, remote: P.Remote, context: Q.ReadContext?) =
             access { queue.removeAcknowledged(key, entryId, baseline, remote, context) }
