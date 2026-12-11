@@ -218,12 +218,15 @@ internal class AttendanceReceiptClient(
     approvedOrigin: String,
     private val session: AttendanceEditClient.Session,
     private val isCurrent: () -> Boolean,
+    private val requireSigned: Boolean = false,
     private val open: ((URL) -> HttpsURLConnection)? = null
 ) {
     sealed interface Result {
-        class Correlated internal constructor(bytes: ByteArray) : Result {
+        class Correlated internal constructor(bytes: ByteArray, signature: ByteArray? = null) : Result {
             private val snapshot = bytes.copyOf()
+            private val proof = signature?.copyOf()
             fun responseBytes(): ByteArray = snapshot.copyOf()
+            fun signatureBytes(): ByteArray? = proof?.copyOf()
             override fun toString() = "ReceiptReply(redacted)"
         }
         data object NotSent : Result
@@ -325,8 +328,28 @@ internal class AttendanceReceiptClient(
                     !current()) return Result.Unconfirmed
                 val expected = fields + mapOf("result" to "committed",
                     "revision" to ((fields["expected_revision"] as String).toLong()+1).toString())
-                if (StrictCloudJson.parse(bytes)!=expected || !current()) return Result.Unconfirmed
-                return Result.Correlated(bytes)
+                if (!requireSigned) {
+                    if (StrictCloudJson.parse(bytes)!=expected || !current()) return Result.Unconfirmed
+                    return Result.Correlated(bytes)
+                }
+                val envelope = StrictCloudJson.parse(bytes)
+                if (envelope.keys != setOf("protocol","receipt","signature") ||
+                    envelope["protocol"] != "attendance-receipt-attestation-v1") return Result.Unconfirmed
+                fun decode(value: Any?, max: Int): ByteArray {
+                    require(value is String && value.length in 4..((max+2)/3*4))
+                    val decoded = java.util.Base64.getDecoder().decode(value)
+                    require(decoded.size in 1..max &&
+                        java.util.Base64.getEncoder().encodeToString(decoded) == value)
+                    return decoded
+                }
+                val raw = decode(envelope["receipt"],4096)
+                val proof = decode(envelope["signature"],384)
+                try {
+                    if (proof.size!=384 || raw.any { it.toInt() !in 0..127 || it.toInt()==92 } ||
+                        StrictCloudJson.parse(raw)!=expected || !current()) return Result.Unconfirmed
+                    // Transport checks correlation and framing, not cryptographic trust.
+                    return Result.Correlated(raw,proof)
+                } finally { raw.fill(0); proof.fill(0) }
             } finally { bytes.fill(0) }
         } catch (_: Exception) {
             return Result.Unconfirmed
