@@ -171,6 +171,36 @@ internal class AttendanceMutationSession private constructor(
                 }
             } finally { response?.fill(0) }
         }
+
+        /** Signed-only recovery composition. The trusted caller supplies a
+         * separately reviewed approval and fresh read scope, and must use the
+         * Auth-bound signed transport. No externally manufactured channel
+         * evidence is accepted by this entry point. A valid receipt advances
+         * REVIEW to ACKNOWLEDGED only; independent baseline verification remains.
+         */
+        fun recoverSignedReceipt(key: P.Key, entryId: UUID,
+            approval: AttendanceFenceWire.ReceiptApproval?,
+            readContext: () -> Q.ReadContext?,
+            exchange: (ByteArray, () -> Boolean) -> AttendanceReceiptClient.Result
+        ): Boolean {
+            if (approval == null) return false
+            var signature: ByteArray? = null
+            return try {
+                recoverReceipt(key, entryId, readContext, { request, current ->
+                    val reply = exchange(request, current) as? AttendanceReceiptClient.Result.Correlated
+                    val proof = reply?.signatureBytes()
+                    if (reply == null || proof == null || proof.size != 384) {
+                        proof?.fill(0)
+                        null
+                    } else {
+                        signature = proof
+                        reply.responseBytes()
+                    }
+                }, { attempt, bytes ->
+                    signature?.let { AttendanceFenceWire.verifyReceiptAttestation(attempt, approval, bytes, it) }
+                })
+            } finally { signature?.fill(0) }
+        }
         fun beginFence(key: P.Key, entryId: UUID, context: Q.FenceContext) = access {
             // A legacy overlapping override might share the server fence identity.
             // Resolve it through its own receipt path before permitting cancellation.
