@@ -343,6 +343,85 @@ internal class CloudAuthAdapter(
         } finally { body.fill(0) }
     }
 
+
+    /** Point-in-time observation of the exact natural key under the expected
+     * account/session. No receipt, mutation authorization or absence inference.
+     */
+    class BaselineAttendanceObserved internal constructor(
+        val organizationId: UUID, val actorId: UUID, val sessionId: UUID,
+        val employeeId: UUID, val day: java.time.LocalDate, val statusId: UUID,
+        val revision: Long
+    ) {
+        override fun toString() = "BaselineAttendanceObserved(redacted)"
+    }
+
+    fun readAttendanceBaseline(organization: UUID, actor: UUID, sessionId: UUID,
+        role: CloudSessionPreflight.MembershipRole, employee: UUID, day: java.time.LocalDate,
+        recoveryCurrent: () -> Boolean
+    ): BaselineAttendanceObserved? {
+        fun recoveryLive(): Boolean = try { recoveryCurrent() } catch (_: Exception) { false }
+        if (listOf(organization,actor,sessionId,employee).any { it == UUID(0,0) } ||
+            day.year !in 1..9999 || !recoveryLive()) return null
+        val reserved = synchronized(this) {
+            val old = active ?: return null
+            val verified = activeVerifiedAt ?: return null
+            if (pending != null || editBinding != null || activeOrganizationId != organization ||
+                old.userId != actor || editSessionId(old) != sessionId) return null
+            val now = elapsedMs()
+            if (now < verified || !old.usableAt(now)) { clear(); return null }
+            val ticket = begin() ?: return null
+            old to ticket
+        }
+        val (old,ticket) = reserved
+        var last = ticket.verifiedAt ?: Long.MAX_VALUE
+        fun authLive(): Boolean = synchronized(this) {
+            val now = elapsedMs()
+            pending === ticket && !ticket.cancelled && ticket.previous === old &&
+                ticket.organizationId == organization && now >= last && old.usableAt(now)
+        }
+        fun current() = authLive() && recoveryLive()
+        fun observe(req: CloudServerConfig.AuthRequest, check: (ByteArray) -> Boolean): Boolean {
+            if (!current()) return false
+            val before = elapsedMs()
+            if (before < last || !old.usableAt(before)) return false
+            val accepted = when (val reply = send(req,null)) {
+                is CloudAuthTransport.Result.Rejected -> false
+                is CloudAuthTransport.Result.Reply -> try {
+                    reply.status == 200 && check(reply.json)
+                } finally { reply.json.fill(0) }
+            }
+            val received = elapsedMs()
+            if (!accepted || received < before || !old.usableAt(received) || !current()) return false
+            last = received
+            return true
+        }
+        fun scope(): Boolean =
+            observe(requireNotNull(config.authRequest(CloudServerConfig.AuthRoute.CURRENT_USER,old.accessToken))) {
+                CloudSessionPreflight.matchesCurrentUser(it,old)
+            } && observe(requireNotNull(config.membershipRequest(organization,actor,old.accessToken))) {
+                CloudSessionPreflight.parseMembership(it,organization,actor) == role
+            } && observe(requireNotNull(config.employeeIdentityRequest(organization,employee,old.accessToken))) {
+                CloudSessionPreflight.parseEmployeeVisibility(it,organization,employee) == true
+            }
+        var row: CloudSessionPreflight.DailyAttendance? = null
+        val valid = try {
+            scope() && observe(requireNotNull(config.attendanceBaselineRequest(organization,employee,day,old.accessToken))) {
+                val exact = CloudSessionPreflight.parseDailyAttendance(it,organization,day)?.singleOrNull()
+                row = exact?.takeIf { r -> r.employeeId == employee }
+                row != null
+            } && scope() && current()
+        } catch (_: Exception) { false }
+        val stillLive = recoveryLive()
+        return synchronized(this) {
+            val accepted = valid && stillLive && authLive()
+            val result = finish(ticket,old.takeIf { accepted },
+                if (accepted) Result.MembershipObserved(organization,actor,role)
+                else Result.Rejected(Failure.SCOPE_REJECTED),last)
+            if (result !is Result.MembershipObserved) null
+            else row?.let { BaselineAttendanceObserved(organization,actor,sessionId,employee,day,it.statusId,it.revision) }
+        }
+    }
+
     /** Immutable review of a row from the last successful daily observation.
      * Review does not grant write permission or imply a database snapshot. */
     internal class DailyEditReview internal constructor(
