@@ -14,8 +14,7 @@ import java.security.KeyStore
 
 /** Called only by FoundationInstrumentation after its isolated APK identity check. */
 internal object MigrationApprovalKeyChecks {
-    fun run(context: Context) {
-        val scope=M.Scope(UUID(1,2),UUID(3,4)); val sid=UUID(5,6)
+    internal fun fixturePlan(scope: M.Scope, sid: UUID): C.Plan {
         val columns=S.projectionColumns()
         fun row(t:String,vararg f:Pair<String,Any?>)=S.Row(columns.getValue(t).associateWith{"original"}+f)
         val source=S.Snapshot(columns.keys.associateWith{t->when(t){
@@ -29,8 +28,13 @@ internal object MigrationApprovalKeyChecks {
             else->emptyList()
         }})
         val bindings = listOf(F.AccountBinding("local-user", UUID(7,8), "super_admin", true, null, null))
-        fun plan(s: M.Scope = scope, id: UUID = sid) = C.reviewPlan(G.approve(s,source){},source,id,bindings,
+        return C.reviewPlan(G.approve(scope,source){},source,sid,bindings,
             emptyMap(),emptySet(),LocalDate.parse("2026-11-30")){}
+    }
+
+    fun run(context: Context) {
+        val scope=M.Scope(UUID(1,2),UUID(3,4)); val sid=UUID(5,6)
+        fun plan(s: M.Scope = scope, id: UUID = sid) = fixturePlan(s,id)
         val p = plan()
         val folder = context.noBackupFilesDir.resolve(K.DIRECTORY)
         fun keys() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
