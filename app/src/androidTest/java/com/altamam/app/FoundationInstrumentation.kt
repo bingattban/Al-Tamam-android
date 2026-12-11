@@ -116,51 +116,6 @@ class FoundationInstrumentation : Instrumentation() {
     }
 
 
-    /** Explicit test-only mode, separate from the original sixteen-stage run. */
-    private fun runRestartProbe(result: Bundle) {
-        try {
-            val mode=checkNotNull(restartProbe)
-            val raw=checkNotNull(restartNonce)
-            val nonce=UUID.fromString(raw)
-            check(nonce.toString()==raw && nonce.version()==4 && nonce.variant()==2)
-            check(partitionName=="full" && mode in setOf("prepare","verify"))
-            val prepare=mode=="prepare"
-            val account=com.altamam.app.security.AttendanceSyncQueue.AccountScope(nonce,UUID(0,3))
-            val key=com.altamam.app.security.AttendanceSyncPreflight.Key(nonce,UUID(0,4),LocalDate.of(2026,12,10))
-            val digest=com.altamam.app.security.AttendanceSyncPreflight.statusDigest(UUID(0,5))
-            val local=com.altamam.app.security.AttendanceSyncPreflight.Observation(key,digest)
-            val exact=com.altamam.app.security.AttendanceSyncPreflight.Remote(local,"2")
-            val factory=com.altamam.app.security.SyncQueueKeyStore(targetContext)
-            val identity=com.altamam.app.security.SyncQueueKeyStore.accountIdentity(account)
-            val alias="altamam_attendance_baseline_v1_$identity"
-            val folder=File(targetContext.noBackupFilesDir.canonicalFile,"attendance_baselines")
-            val files=listOf(".baseline",".baseline.lock",".provision.lock").map{File(folder,identity+it)}
-            val keys=java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
-            if(prepare) {
-                check(!keys.containsAlias(alias) && files.none{it.exists()})
-                factory.openBaseline(account,true).use {
-                    check(it.persist(exact){true})
-                    check(it.read(key)?.revision=="2")
-                }
-                MigrationApprovalKeyChecks.restartProbe(targetContext,nonce,true)
-            } else {
-                check(keys.getKey(alias,null)?.let{it.algorithm=="AES" && it.encoded==null}==true)
-                factory.openBaseline(account,false).use {
-                    check(it.read(key)?.revision=="2" && it.read(key)?.observation?.content==digest)
-                    check(!it.persist(com.altamam.app.security.AttendanceSyncPreflight.Remote(local,"1")){true})
-                }
-                MigrationApprovalKeyChecks.restartProbe(targetContext,nonce,false)
-                keys.deleteEntry(alias)
-                files.forEach{if(it.exists()) check(it.delete())}
-            }
-            result.putString("stream","\nRESTART_PROBE_PASS: $mode $nonce pid=${android.os.Process.myPid()}\n")
-            finish(Activity.RESULT_OK,result)
-        } catch (failure: Throwable) {
-            result.putString("stream","\nFAIL: restart-probe type=${failure.javaClass.simpleName}\n")
-            finish(Activity.RESULT_CANCELED,result)
-        }
-    }
-
     /** Real device provider test, using only a unique disposable queue and key alias. */
     private fun exerciseSyncKeyStore() {
         val id = "acceptance-${UUID.randomUUID()}"
@@ -244,6 +199,51 @@ class FoundationInstrumentation : Instrumentation() {
         } finally {
             aliases.forEach { if(store.containsAlias(it)) store.deleteEntry(it) }
             identities.forEach { identity -> suffixes.forEach { File(folder,identity+it).delete() } }
+        }
+    }
+
+    /** Explicit test-only mode, separate from the original sixteen-stage run. */
+    private fun runRestartProbe(result: Bundle) {
+        try {
+            val mode=checkNotNull(restartProbe)
+            val raw=checkNotNull(restartNonce)
+            val nonce=UUID.fromString(raw)
+            check(nonce.toString()==raw && nonce.version()==4 && nonce.variant()==2)
+            check(partitionName=="full" && mode in setOf("prepare","verify"))
+            val prepare=mode=="prepare"
+            val account=com.altamam.app.security.AttendanceSyncQueue.AccountScope(nonce,UUID(0,3))
+            val key=com.altamam.app.security.AttendanceSyncPreflight.Key(nonce,UUID(0,4),LocalDate.of(2026,12,10))
+            val digest=com.altamam.app.security.AttendanceSyncPreflight.statusDigest(UUID(0,5))
+            val local=com.altamam.app.security.AttendanceSyncPreflight.Observation(key,digest)
+            val exact=com.altamam.app.security.AttendanceSyncPreflight.Remote(local,"2")
+            val factory=com.altamam.app.security.SyncQueueKeyStore(targetContext)
+            val identity=com.altamam.app.security.SyncQueueKeyStore.accountIdentity(account)
+            val alias="altamam_attendance_baseline_v1_$identity"
+            val folder=File(targetContext.noBackupFilesDir.canonicalFile,"attendance_baselines")
+            val files=listOf(".baseline",".baseline.lock",".provision.lock").map{File(folder,identity+it)}
+            val keys=java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+            if(prepare) {
+                check(!keys.containsAlias(alias) && files.none{it.exists()})
+                factory.openBaseline(account,true).use {
+                    check(it.persist(exact){true})
+                    check(it.read(key)?.revision=="2")
+                }
+                MigrationApprovalKeyChecks.restartProbe(targetContext,nonce,true)
+            } else {
+                check(keys.getKey(alias,null)?.let{it.algorithm=="AES" && it.encoded==null}==true)
+                factory.openBaseline(account,false).use {
+                    check(it.read(key)?.revision=="2" && it.read(key)?.observation?.content==digest)
+                    check(!it.persist(com.altamam.app.security.AttendanceSyncPreflight.Remote(local,"1")){true})
+                }
+                MigrationApprovalKeyChecks.restartProbe(targetContext,nonce,false)
+                keys.deleteEntry(alias)
+                files.forEach{if(it.exists()) check(it.delete())}
+            }
+            result.putString("stream","\nRESTART_PROBE_PASS: $mode $nonce pid=${android.os.Process.myPid()}\n")
+            finish(Activity.RESULT_OK,result)
+        } catch (failure: Throwable) {
+            result.putString("stream","\nFAIL: restart-probe type=${failure.javaClass.simpleName}\n")
+            finish(Activity.RESULT_CANCELED,result)
         }
     }
 
