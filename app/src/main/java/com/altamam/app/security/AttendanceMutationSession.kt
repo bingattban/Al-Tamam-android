@@ -241,7 +241,6 @@ internal class AttendanceMutationSession private constructor(
             persistBaseline: (P.Remote, () -> Boolean) -> Boolean,
             readBaseline: () -> P.Remote?
         ): Boolean {
-            fun current(): Boolean = synchronized(owner) { owner.active === this }
             val candidate = synchronized(owner) {
                 if (owner.active !== this || entryId in baselineInFlight) null
                 else access {
@@ -252,6 +251,14 @@ internal class AttendanceMutationSession private constructor(
                     }?.also { baselineInFlight.add(entryId) }
                 }
             } ?: return false
+            fun current(): Boolean = synchronized(owner) {
+                if (owner.active !== this) false
+                else access {
+                    val snapshot = queue.snapshot(key)
+                    snapshot?.entryId == entryId && snapshot.state == Q.State.ACKNOWLEDGED &&
+                        snapshot.acknowledgedRevision == candidate.acknowledgedRevision && !hasPendingOverride(key)
+                }
+            }
             try {
                 val revision = candidate.acknowledgedRevision ?: return false
                 val old = candidate.expectedRevision.toLongOrNull() ?: return false
