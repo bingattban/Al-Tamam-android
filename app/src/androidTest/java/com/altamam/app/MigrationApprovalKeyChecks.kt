@@ -14,7 +14,7 @@ import java.security.KeyStore
 
 /** Called only by FoundationInstrumentation after its isolated APK identity check. */
 internal object MigrationApprovalKeyChecks {
-    fun run(context: Context) {
+    fun run(context: Context, restartPhase: String? = null) {
         val scope=M.Scope(UUID(1,2),UUID(3,4)); val sid=UUID(5,6)
         val columns=S.projectionColumns()
         fun row(t:String,vararg f:Pair<String,Any?>)=S.Row(columns.getValue(t).associateWith{"original"}+f)
@@ -34,6 +34,29 @@ internal object MigrationApprovalKeyChecks {
         val p = plan()
         val folder = context.noBackupFilesDir.resolve(K.DIRECTORY)
         fun keys() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (restartPhase != null) {
+            check(context.packageName == "com.altamam.app.acceptance")
+            val factory = K(context)
+            when (restartPhase) {
+                "prepare" -> {
+                    check(!java.nio.file.Files.exists(folder.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                    check(!keys().containsAlias(K.ALIAS))
+                    factory.initializePlan(scope,p){}
+                    check(factory.inspectPlan(scope,p){} == K.LocalState.MATCHING)
+                }
+                "verify" -> {
+                    // The prior instrumentation process must have provisioned the slot.
+                    factory.requireApprovedPlan(scope,p){}
+                    check(factory.inspectPlan(scope,p){} == K.LocalState.MATCHING)
+                    check(keys().getKey(K.ALIAS,null)?.let { it.algorithm == "AES" && it.encoded == null } == true)
+                    // Only this explicitly provisioned disposable fixture is removed.
+                    keys().deleteEntry(K.ALIAS)
+                    check(folder.deleteRecursively())
+                }
+                else -> error("Unknown restart phase")
+            }
+            return
+        }
         // Never touch a pre-existing slot or key, even in the acceptance APK.
         check(!java.nio.file.Files.exists(folder.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
         check(!keys().containsAlias(K.ALIAS))
