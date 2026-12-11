@@ -14,8 +14,8 @@ import java.security.KeyStore
 
 /** Called only by FoundationInstrumentation after its isolated APK identity check. */
 internal object MigrationApprovalKeyChecks {
-    fun run(context: Context) {
-        val scope=M.Scope(UUID(1,2),UUID(3,4)); val sid=UUID(5,6)
+    private val defaultScope=M.Scope(UUID(1,2),UUID(3,4))
+    private fun plan(scope: M.Scope = defaultScope, id: UUID = UUID(5,6)): C.Plan {
         val columns=S.projectionColumns()
         fun row(t:String,vararg f:Pair<String,Any?>)=S.Row(columns.getValue(t).associateWith{"original"}+f)
         val source=S.Snapshot(columns.keys.associateWith{t->when(t){
@@ -29,8 +29,39 @@ internal object MigrationApprovalKeyChecks {
             else->emptyList()
         }})
         val bindings = listOf(F.AccountBinding("local-user", UUID(7,8), "super_admin", true, null, null))
-        fun plan(s: M.Scope = scope, id: UUID = sid) = C.reviewPlan(G.approve(s,source){},source,id,bindings,
+        return C.reviewPlan(G.approve(scope,source){},source,id,bindings,
             emptyMap(),emptySet(),LocalDate.parse("2026-11-30")){}
+
+    }
+
+    /** Separate instrumentation invocations use exactly the same synthetic
+     * plan and a fresh installation slot. No production approval is touched.
+     */
+    fun restartProbe(context: Context, nonce: UUID, prepare: Boolean) {
+        check(context.packageName=="com.altamam.app.acceptance")
+        val scope=M.Scope(nonce,UUID(3,4))
+        val p=plan(scope,nonce)
+        val folder=context.noBackupFilesDir.resolve(K.DIRECTORY)
+        val keys=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val factory=K(context)
+        if (prepare) {
+            check(!java.nio.file.Files.exists(folder.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            check(!keys.containsAlias(K.ALIAS))
+            factory.initializePlan(scope,p){}
+            factory.requireApprovedPlan(scope,p){}
+        } else {
+            factory.requireApprovedPlan(scope,p){}
+            check(factory.inspectPlan(scope,p){}==K.LocalState.MATCHING)
+            check(keys.getKey(K.ALIAS,null)?.let{it.algorithm=="AES" && it.encoded==null}==true)
+            check(runCatching{factory.requireApprovedPlan(scope,plan(scope,UUID(9,10))) {}}.exceptionOrNull() is Store.Rejected)
+            // Cleanup only after the exact synthetic plan has been verified.
+            keys.deleteEntry(K.ALIAS)
+            check(folder.deleteRecursively())
+        }
+    }
+
+    fun run(context: Context) {
+        val scope=defaultScope
         val p = plan()
         val folder = context.noBackupFilesDir.resolve(K.DIRECTORY)
         fun keys() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
