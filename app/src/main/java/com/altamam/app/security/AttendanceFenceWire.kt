@@ -115,6 +115,59 @@ internal object AttendanceFenceWire {
             l.actorId,l.expectedRevision,P.Evidence.CONFIRMED)
     }
 
+
+    /** Independently reviewed deployment and signing key. The expected key hash
+     * and deployment hash MUST come from trusted configuration, not the reply,
+     * TLS peer, request, or an unreviewed host. No default approval is shipped.
+     */
+    class ReceiptApproval(deploymentSha256: String, publicKeyDer: ByteArray,
+        expectedKeySha256: ByteArray) {
+        internal val deployment = deploymentSha256
+        internal val key: java.security.interfaces.RSAPublicKey
+        init {
+            require(deployment.matches(Regex("[0-9a-f]{64}")) && publicKeyDer.size in 1..1024 &&
+                expectedKeySha256.size == 32)
+            val snapshot = publicKeyDer.copyOf()
+            require(MessageDigest.isEqual(MessageDigest.getInstance("SHA-256").digest(snapshot),
+                expectedKeySha256.copyOf()))
+            key = java.security.KeyFactory.getInstance("RSA").generatePublic(
+                java.security.spec.X509EncodedKeySpec(snapshot)) as java.security.interfaces.RSAPublicKey
+            require(key.modulus.bitLength() == 3072 &&
+                key.publicExponent == java.math.BigInteger.valueOf(65537) &&
+                MessageDigest.isEqual(snapshot, key.encoded))
+        }
+        override fun toString() = "ReceiptApproval(redacted)"
+    }
+
+    /** Detached signature over the exact committed response, domain and approved
+     * deployment. The signer must operate only after authenticated restricted
+     * lookup and successful commit. No key supplied by a server response is used.
+     * This is disconnected verification, not approval of a deployed server.
+     */
+    fun verifyReceiptAttestation(a: ReceiptAttempt, approval: ReceiptApproval?,
+        body: ByteArray, signature: ByteArray): VerifiedChannel? {
+        if (approval == null || body.size !in 1..MAX_BYTES || signature.size != 384) return null
+        val snapshot = body.copyOf()
+        return try {
+            val fields = parse(snapshot, 13) ?: return null
+            val expected = receiptIdentity(a)
+            val old = a.lookup.expectedRevision.toLongOrNull() ?: return null
+            if (old !in 0 until Long.MAX_VALUE || old.toString() != a.lookup.expectedRevision ||
+                fields != expected + mapOf("result" to "committed", "revision" to (old+1).toString()))
+                return null
+            val verifier = java.security.Signature.getInstance("SHA256withRSA")
+            verifier.initVerify(approval.key)
+            verifier.update(("altamam-receipt-attestation-v1\n" + approval.deployment + "\n")
+                .toByteArray(Charsets.US_ASCII))
+            verifier.update(snapshot)
+            if (!verifier.verify(signature.copyOf())) return null
+            VerifiedChannel(a.sessionId, Q.AccountScope(a.lookup.key.organizationId,a.lookup.actorId),
+                P.Evidence.CONFIRMED, P.Evidence.CONFIRMED, a.lookup.nonce,
+                MessageDigest.getInstance("SHA-256").digest(snapshot))
+        } catch (_: Exception) { null }
+        finally { snapshot.fill(0) }
+    }
+
     // Separate protocol: a generic attendance receipt cannot settle an override ticket.
     sealed interface OverrideOutcome {
         class Committed internal constructor(val receipt: Q.Receipt) : OverrideOutcome

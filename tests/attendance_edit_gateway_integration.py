@@ -104,6 +104,21 @@ def run(connect, *, issuer, verifier, sign, root_claims, admin_claims, org,
         else:
             raise RuntimeError('Unowned or missing receipt acknowledged')
     check(snapshot()==final,'Receipt lookup changed attendance or receipt count')
+    if execution_connect is not None:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding, rsa
+        from attendance_receipt_attestation import ReceiptAttestor
+        signing_key=rsa.generate_private_key(public_exponent=65537,key_size=3072)
+        deployment='a'*64
+        attestor=ReceiptAttestor(deployment,signing_key)
+        raw,signature=attestor.read(json.dumps(lookup_req).encode(),sign(root_claims),
+            issuer=issuer,verify_jwt=verifier,connect=execution)
+        check(json.loads(raw)==receipt,'Signed restricted receipt mismatch')
+        signing_key.public_key().verify(signature,
+            b'altamam-receipt-attestation-v1\n'+deployment.encode()+b'\n'+raw,
+            padding.PKCS1v15(),hashes.SHA256())
+        check(snapshot()==final,'Attestation changed durable attendance or receipts')
+        print('PASS: signed receipt after real restricted PostgreSQL lookup',flush=True)
     print('PASS: real receipt recovery, missing/foreign denial and no mutation',flush=True)
     print('PASS: real edit adapter commit, rollback, replay, role conflict and update'
           + (' under limited login' if execution_connect is not None else ' under owner reference'),flush=True)
