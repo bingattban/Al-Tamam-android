@@ -13,7 +13,7 @@ for phase in prepare verify; do
     log="$out/restart-$phase.log"
     [[ ! -e "$log" && ! -L "$log" ]]
     timeout 90 adb -s "$serial" shell am instrument -w -r \
-        -e acceptance_restart_phase "$phase" "$runner" | tee "$log"
+        -e acceptance_restart_phase "$phase" "$runner" | tr -d '\r' | tee "$log"
     [[ $(grep -Fxc "PASS_RESTART: $phase" "$log" || true) == 1 ]]
     [[ $(grep -Ec '^INSTRUMENTATION_CODE: -1[[:space:]]*$' "$log" || true) == 1 ]]
     if grep -Eq 'FAIL:|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED' "$log"; then exit 1; fi
