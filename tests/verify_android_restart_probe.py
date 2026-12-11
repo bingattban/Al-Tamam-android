@@ -23,7 +23,7 @@ case "$*" in
   'shell am force-stop com.altamam.app.acceptance') [[ "$MODE" != stop ]] ;;
   'shell pidof com.altamam.app.acceptance || true') if [[ "$MODE" == pid ]]; then echo 123; fi ;;
   'shell am instrument -w -r -e acceptance_restart_phase '*)
-    phase=$7
+    phase=$8
     if [[ "$phase" == verify && "$MODE" == missing ]]; then exit 0; fi
     echo "PASS_RESTART: $phase"
     if [[ "$phase" == verify && "$MODE" == duplicate ]]; then echo "PASS_RESTART: $phase"; fi
