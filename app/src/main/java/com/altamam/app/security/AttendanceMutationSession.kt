@@ -189,7 +189,7 @@ internal class AttendanceMutationSession private constructor(
                 recoverReceipt(key, entryId, readContext, { request, current ->
                     val reply = exchange(request, current) as? AttendanceReceiptClient.Result.Correlated
                     val proof = reply?.signatureBytes()
-                    if (proof == null || proof.size != 384) {
+                    if (reply == null || proof == null || proof.size != 384) {
                         proof?.fill(0)
                         null
                     } else {
