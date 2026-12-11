@@ -251,7 +251,8 @@ internal class AttendanceMutationSession private constructor(
             readLocal: () -> P.Observation?,
             readRemote: () -> P.Remote?,
             persistBaseline: (P.Remote, () -> Boolean) -> Boolean,
-            readBaseline: () -> P.Remote?
+            readBaseline: () -> P.Remote?,
+            finalCheck: () -> Boolean = { true }
         ): Boolean {
             val candidate = synchronized(owner) {
                 if (owner.active !== this || entryId in baselineInFlight) null
@@ -303,7 +304,7 @@ internal class AttendanceMutationSession private constructor(
                     if (!validContext(after)) return false
                 } catch (_: Exception) { return false }
                 return synchronized(owner) {
-                    if (owner.active !== this) false
+                    if (owner.active !== this || !(try { finalCheck() } catch (_: Exception) { false })) false
                     else access {
                         if (hasPendingOverride(key)) false
                         else queue.removeAcknowledged(key, entryId, baseline.observation, remote, after)
@@ -340,7 +341,8 @@ internal class AttendanceMutationSession private constructor(
         fun completeOwnedBaseline(key: P.Key, entryId: UUID,
             readContext: () -> Q.ReadContext?,
             readLocal: () -> P.Observation?,
-            readRemote: () -> P.Remote?
+            readRemote: () -> P.Remote?,
+            finalCheck: () -> Boolean = { true }
         ): Boolean {
             val store = synchronized(owner) {
                 if (owner.active === this) baseline else null
@@ -355,7 +357,7 @@ internal class AttendanceMutationSession private constructor(
                 } },
                 { synchronized(owner) {
                     if (owner.active !== this) null else store.read(key)
-                } })
+                } }, finalCheck)
         }
 
 
@@ -367,7 +369,8 @@ internal class AttendanceMutationSession private constructor(
         fun completeMappedBaseline(key: P.Key, entryId: UUID, sourceLineage: UUID,
             readContext: () -> Q.ReadContext?,
             readLocal: (() -> Boolean) -> com.altamam.app.data.local.MappedLocalAttendance?,
-            readRemote: (() -> Boolean) -> BaselineAttendanceObserved?
+            readRemote: (() -> Boolean) -> BaselineAttendanceObserved?,
+            finalCheck: () -> Boolean = { true }
         ): Boolean {
             if (sourceLineage == UUID(0,0)) return false
             val candidate = synchronized(owner) {
@@ -418,7 +421,46 @@ internal class AttendanceMutationSession private constructor(
                         remoteReads++
                         P.Remote(P.Observation(key,P.statusDigest(row.statusId)),row.revision.toString())
                     }
-                })
+                }, finalCheck)
+        }
+
+        /** Fresh Auth-scope composition. No caller-supplied CONFIRMED flags.
+         * Scope observations must originate in the trusted Auth reader. The
+         * latest observation must remain current at final queue removal.
+         */
+        fun completeAuthenticatedMappedBaseline(key: P.Key, entryId: UUID, sourceLineage: UUID,
+            readScope: (() -> Boolean) -> BaselineScopeObserved?,
+            readLocal: (() -> Boolean) -> com.altamam.app.data.local.MappedLocalAttendance?,
+            readRemote: (() -> Boolean) -> BaselineAttendanceObserved?
+        ): Boolean {
+            val candidate = synchronized(owner) {
+                if (owner.active !== this || baseline?.account?.organizationId != key.organizationId) null
+                else access { queue.recoveryRequests().singleOrNull {
+                    it.key == key && it.entryId == entryId && it.action == Q.RecoveryAction.VERIFY_BASELINE
+                } }
+            } ?: return false
+            val actor = candidate.actorId ?: return false
+            fun current(): Boolean = synchronized(owner) {
+                if (owner.active !== this) false
+                else access {
+                    val snapshot = queue.snapshot(key)
+                    snapshot?.entryId == entryId && snapshot.state == Q.State.ACKNOWLEDGED &&
+                        snapshot.acknowledgedRevision == candidate.acknowledgedRevision && !hasPendingOverride(key)
+                }
+            }
+            var latest: BaselineScopeObserved? = null
+            return completeMappedBaseline(key,entryId,sourceLineage,{
+                latest = null
+                val proof = if (current()) readScope(::current) else null
+                if (proof == null || !current() || !proof.isCurrent() ||
+                    proof.organizationId != key.organizationId || proof.actorId != actor ||
+                    proof.sessionId != sessionId || proof.employeeId != key.employeeId ||
+                    proof.day != key.officialDate) null
+                else {
+                    latest = proof
+                    Q.ReadContext(key,candidate.operationId,actor,P.Evidence.CONFIRMED,P.Evidence.CONFIRMED)
+                }
+            },readLocal,readRemote,{ latest?.isCurrent() == true })
         }
 
         fun removeTerminal(key: P.Key, entryId: UUID) = access { queue.removeTerminal(key, entryId) }
