@@ -16,6 +16,8 @@ for phase in prepare verify; do
         -e acceptance_restart_phase "$phase" "$runner" | tr -d '\r' | tee "$log"
     [[ $(grep -Fxc "PASS_RESTART: $phase" "$log" || true) == 1 ]]
     [[ $(grep -Ec '^INSTRUMENTATION_CODE: -1[[:space:]]*$' "$log" || true) == 1 ]]
+    [[ $(grep -Ec '^[[:space:]]*INSTRUMENTATION_CODE:' "$log" || true) == 1 ]]
+    [[ $(grep -Ec '^[[:space:]]*PASS_RESTART:' "$log" || true) == 1 ]]
     if grep -Eq 'FAIL:|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED' "$log"; then exit 1; fi
     if [[ "$phase" == prepare ]]; then
         timeout 15 adb -s "$serial" shell am force-stop "$package"
