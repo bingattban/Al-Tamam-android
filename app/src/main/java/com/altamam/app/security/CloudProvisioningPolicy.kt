@@ -158,14 +158,19 @@ object CloudServerConfig {
     }
 
     /** Fixed projections for the selected day and its status catalog, including archived references. */
-    internal class DailyFilter(val organizationId: UUID, val day: java.time.LocalDate?) {
+    internal class DailyFilter(val organizationId: UUID, val day: java.time.LocalDate?,
+        val employeeId: UUID? = null) {
         init {
             require(organizationId != UUID(0, 0))
             require(day == null || day.year in 1..9999)
+            require(employeeId == null || (day != null && employeeId != UUID(0,0)))
         }
         fun path(): String = if (day == null)
             "/rest/v1/at_statuses?select=organization_id,id,name,symbol,color_hex,archived" +
                 "&organization_id=eq.$organizationId&order=id.asc&limit=201"
+        else if (employeeId != null)
+            "/rest/v1/at_attendance?select=organization_id,employee_id,official_date,status_id,revision" +
+                "&organization_id=eq.$organizationId&official_date=eq.$day&employee_id=eq.$employeeId&limit=2"
         else
             "/rest/v1/at_attendance?select=organization_id,employee_id,official_date,status_id,revision" +
                 "&organization_id=eq.$organizationId&official_date=eq.$day&order=employee_id.asc&limit=201"
@@ -231,6 +236,14 @@ object CloudServerConfig {
             if (!validSession(AuthRoute.CURRENT_USER, accessToken) || organizationId == UUID(0, 0) ||
                 (day != null && day.year !in 1..9999)) return null
             return AuthRequest(this, AuthRoute.CURRENT_USER, accessToken, daily = DailyFilter(organizationId, day))
+        }
+        /** Exact natural-key read. A missing row is not proof of deletion or commit. */
+        fun attendanceBaselineRequest(organizationId: UUID, employeeId: UUID,
+            day: java.time.LocalDate, accessToken: String): AuthRequest? {
+            if (!validSession(AuthRoute.CURRENT_USER, accessToken) || organizationId == UUID(0,0) ||
+                employeeId == UUID(0,0) || day.year !in 1..9999) return null
+            return AuthRequest(this, AuthRoute.CURRENT_USER, accessToken,
+                daily = DailyFilter(organizationId, day, employeeId))
         }
         override fun toString(): String = "HostedConfig(redacted)"
     }
