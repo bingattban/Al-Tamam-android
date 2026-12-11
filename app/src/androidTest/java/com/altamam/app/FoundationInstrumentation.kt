@@ -23,11 +23,13 @@ class FoundationInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         partitionName = arguments?.getString("ci_partition") ?: "full"
+        restartPhase = arguments?.getString("acceptance_restart_phase")
         start()
     }
 
     private var activeCheck = "initialization"
     private var partitionName = "full"
+    private var restartPhase: String? = null
     private var selectedChecks: Set<String>? = null
     private val partitions = mapOf(
         "attendance" to setOf("RepositoryAttendanceChecks"),
@@ -58,6 +60,10 @@ class FoundationInstrumentation : Instrumentation() {
         if (targetContext.packageName != "com.altamam.app.acceptance") {
             result.putString("stream", "\nFAIL: isolated acceptance APK required.\n")
             finish(Activity.RESULT_CANCELED, result)
+            return
+        }
+        restartPhase?.let { phase ->
+            runRestartProbe(phase)
             return
         }
         if (partitionName != "full") {
@@ -130,6 +136,21 @@ class FoundationInstrumentation : Instrumentation() {
         }
     }
 
+
+    private fun runRestartProbe(phase: String) {
+        val result = Bundle()
+        try {
+            check(partitionName == "full")
+            RestartKeyChecks.run(targetContext,phase)
+            result.putString("stream","\nPASS_RESTART: $phase\n")
+            finish(Activity.RESULT_OK,result)
+        } catch (e: Throwable) {
+            val frame=e.stackTrace.firstOrNull { it.className.startsWith("com.altamam.app.") }
+            val location=frame?.let { "${it.className}.${it.methodName}:${it.lineNumber}" } ?: "unavailable"
+            result.putString("stream","\nFAIL: restart-probe type=${e.javaClass.simpleName} source=$location\n")
+            finish(Activity.RESULT_CANCELED,result)
+        }
+    }
 
     /** Extend the existing foundation stage with the real Android baseline key
      * provider. Unique synthetic accounts only; never modify existing files. */

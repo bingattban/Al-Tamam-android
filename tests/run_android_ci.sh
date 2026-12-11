@@ -133,6 +133,11 @@ printf 'CI_DATE_GUARD: official date=%s\n' "$device_day"
 TIMEFORMAT='CI_TIMING instrumentation %3R seconds'
 time timeout 600 adb shell am instrument -w -r "${instrumentation_args[@]}" com.altamam.app.acceptance.test/com.altamam.app.FoundationInstrumentation | tee "$log"
 python3 tests/ci_device_date_guard.py check "$device_day"
+# The foundation and full runs must also prove persistent approval after a
+# separate Android process. Do not replace or weaken the original evidence.
+if [[ "$partition_name" == foundation || "$partition_name" == full ]]; then
+    bash tests/run_android_restart_probe.sh "$ANDROID_SERIAL" "$RUNNER_TEMP"
+fi
 if [[ "$partition_name" != full ]]; then
     python3 tests/ci_parallel_evidence.py record "$CI_PREBUILT_DIR" "$partition_name" "$log" "$RUNNER_TEMP/altamam-shard-evidence"
     exit 0
