@@ -18,12 +18,14 @@ internal class AttendanceMutationSession private constructor(
     constructor(context: Context) : this(SyncQueueKeyStore(context), OverrideJournalKeyStore(context))
 
     private var active: Session? = null
+    private var activeBaseline: AttendanceBaselineStore? = null
 
     /** Independent explicit creation flags allow recovery after partial provisioning.
      * Never delete either file/key or silently recreate missing data on an unsuccessful open. */
     @Synchronized
     fun open(account: Q.AccountScope, sessionId: UUID, evidence: P.Evidence,
-             createQueue: Boolean, createJournal: Boolean, nowMs: Long): Session {
+             createQueue: Boolean, createJournal: Boolean, nowMs: Long,
+             createBaseline: Boolean? = null): Session {
         close()
         require(sessionId != UUID(0, 0) && evidence == P.Evidence.CONFIRMED && nowMs >= 0)
         try {
@@ -31,20 +33,29 @@ internal class AttendanceMutationSession private constructor(
             val journal = overrides.openSession(account, sessionId, evidence, createJournal)
             // Legacy collisions must not resume automatically even after the override is reconciled.
             journal.pendingRequests().forEach { queue.quarantineOverlap(it.key) }
-            return Session(this, queue, journal, sessionId).also { active = it }
+            // null keeps the historical disconnected two-store fixture intact.
+            // true provisions explicitly; false requires an existing file/key pair.
+            val baseline = createBaseline?.let { queues.openBaseline(account, it) }
+            activeBaseline = baseline
+            return Session(this, queue, journal, sessionId, baseline).also { active = it }
         } catch (failure: Throwable) {
             try { close() } catch (cleanup: Throwable) { if (cleanup !== failure) failure.addSuppressed(cleanup) }
             throw failure
         }
     }
 
-    /** Always attempt both closures, even when one fails. Invalidate before releasing resources. */
+    /** Always attempt all closures, even when one fails. Invalidate before releasing resources. */
     @Synchronized
     override fun close() {
         active = null
+        val baseline = activeBaseline
+        activeBaseline = null
         var first: Throwable? = null
         try { queues.closeAccount() } catch (failure: Throwable) { first = failure }
         try { overrides.closeSession() } catch (failure: Throwable) {
+            if (first == null) first = failure else if (first !== failure) first.addSuppressed(failure)
+        }
+        try { baseline?.close() } catch (failure: Throwable) {
             if (first == null) first = failure else if (first !== failure) first.addSuppressed(failure)
         }
         first?.let { throw it }
@@ -57,7 +68,8 @@ internal class AttendanceMutationSession private constructor(
     /** Neither raw handle escapes. Calls and session replacement share the same monitor.
      * Returned claims/lookups remain inert data; an adapter must bind actual I/O to this session. */
     class Session internal constructor(private val owner: AttendanceMutationSession,
-        private val queue: Q, private val journal: OverrideJournalKeyStore.Session, private val sessionId: UUID) : AutoCloseable {
+        private val queue: Q, private val journal: OverrideJournalKeyStore.Session, private val sessionId: UUID,
+        private val baseline: AttendanceBaselineStore?) : AutoCloseable {
         private fun <T> access(block: () -> T): T = synchronized(owner) {
             check(owner.active === this) { "Mutation session unavailable" }
             try { block() } catch (failure: Throwable) {
@@ -319,6 +331,33 @@ internal class AttendanceMutationSession private constructor(
                 readLocal,readRemote,store::persist,{ store.read(key) })
         }
 
+        /** Session-owned baseline. The handle never escapes. Store I/O acquires
+         * the owner monitor first, then the store monitor, just like close().
+         * Network and local observation callbacks remain outside both monitors.
+         * This ordering prevents close/persist lock inversion and prevents an
+         * old session from committing after its replacement has opened.
+         */
+        fun completeOwnedBaseline(key: P.Key, entryId: UUID,
+            readContext: () -> Q.ReadContext?,
+            readLocal: () -> P.Observation?,
+            readRemote: () -> P.Remote?
+        ): Boolean {
+            val store = synchronized(owner) {
+                if (owner.active === this) baseline else null
+            } ?: return false
+            if (store.account.organizationId != key.organizationId) return false
+            return completeAcknowledgedBaseline(key,entryId,
+                { readContext()?.takeIf { it.actorId == store.account.actorId } },
+                readLocal, readRemote,
+                { value, current -> synchronized(owner) {
+                    if (owner.active !== this || !current()) false
+                    else store.persist(value,current)
+                } },
+                { synchronized(owner) {
+                    if (owner.active !== this) null else store.read(key)
+                } })
+        }
+
         fun removeTerminal(key: P.Key, entryId: UUID) = access { queue.removeTerminal(key, entryId) }
         fun removeAcknowledged(key: P.Key, entryId: UUID, baseline: P.Observation, remote: P.Remote, context: Q.ReadContext?) =
             access { queue.removeAcknowledged(key, entryId, baseline, remote, context) }
@@ -353,7 +392,7 @@ internal class AttendanceMutationSession private constructor(
             }
         }
         /** Called by the future transport on loss of verified connectivity or session evidence.
-         * Invalidate both stores and outstanding attempts. No automatic resend.
+         * Invalidate owned stores and outstanding attempts. No automatic resend.
          * A delayed event cannot invalidate a replacement session. The adapter must cancel
          * its own I/O and perform fresh authentication before opening another session. */
         fun connectionLost(): Boolean = synchronized(owner) {
