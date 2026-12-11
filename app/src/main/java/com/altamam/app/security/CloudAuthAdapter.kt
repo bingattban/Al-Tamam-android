@@ -450,8 +450,9 @@ internal class CloudAuthAdapter(
                 val proof = BaselineScopeObserved(organization,actor,sessionId,employee,day) {
                     synchronized(this) {
                         val now = elapsedMs()
-                        baselineScopeMarker === marker && pending == null && active === old &&
-                            activeOrganizationId == organization && now >= last && old.usableAt(now)
+                        baselineScopeMarker === marker && pending == null &&
+                            activeOrganizationId == organization && now >= last &&
+                            active?.let { it.userId == actor && it.usableAt(now) } == true
                     }
                 }
                 proof to row?.let { BaselineAttendanceObserved(organization,actor,sessionId,employee,day,it.statusId,it.revision) }
