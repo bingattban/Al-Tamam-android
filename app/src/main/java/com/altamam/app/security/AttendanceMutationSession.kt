@@ -358,6 +358,69 @@ internal class AttendanceMutationSession private constructor(
                 } })
         }
 
+
+        /** Compose actual typed local and authenticated remote observations with
+         * the session-owned store. Readers must be supplied by the trusted
+         * isolated composition; this is not a production authentication boundary.
+         * Local versions and remote revisions are distinct counters.
+         */
+        fun completeMappedBaseline(key: P.Key, entryId: UUID, sourceLineage: UUID,
+            readContext: () -> Q.ReadContext?,
+            readLocal: (() -> Boolean) -> com.altamam.app.data.local.MappedLocalAttendance?,
+            readRemote: (() -> Boolean) -> BaselineAttendanceObserved?
+        ): Boolean {
+            if (sourceLineage == UUID(0,0)) return false
+            val candidate = synchronized(owner) {
+                if (owner.active !== this || baseline?.account?.organizationId != key.organizationId) null
+                else access {
+                    queue.recoveryRequests().singleOrNull {
+                        it.key == key && it.entryId == entryId &&
+                            it.action == Q.RecoveryAction.VERIFY_BASELINE
+                    }
+                }
+            } ?: return false
+            val actor = candidate.actorId ?: return false
+            if (baseline?.account?.actorId != actor) return false
+            fun current(): Boolean = synchronized(owner) {
+                if (owner.active !== this) false
+                else access {
+                    val snapshot = queue.snapshot(key)
+                    snapshot?.entryId == entryId && snapshot.state == Q.State.ACKNOWLEDGED &&
+                        snapshot.acknowledgedRevision == candidate.acknowledgedRevision &&
+                        !hasPendingOverride(key)
+                }
+            }
+            var localVersion: Long? = null
+            var remoteReads = 0
+            fun localObservation(): P.Observation? {
+                val row = if (current()) readLocal(::current) else null
+                if (row == null || !current() || row.organizationId != key.organizationId ||
+                    row.sourceLineage != sourceLineage || row.employeeId != key.employeeId ||
+                    row.day != key.officialDate || row.statusId == UUID(0,0) || row.localVersion <= 0 ||
+                    (localVersion != null && row.localVersion != localVersion)) return null
+                localVersion = row.localVersion
+                return P.Observation(key,P.statusDigest(row.statusId))
+            }
+            return completeOwnedBaseline(key,entryId,
+                {
+                    // Recheck local data after the second remote read too. This is
+                    // still a point-in-time comparison, not a cross-database transaction.
+                    if (!current() || (remoteReads >= 2 &&
+                        localObservation()?.content != P.Content.Present(candidate.digest))) null
+                    else readContext()
+                }, ::localObservation, {
+                    val row = if (current()) readRemote(::current) else null
+                    if (row == null || !current() || row.organizationId != key.organizationId ||
+                        row.actorId != actor || row.sessionId != sessionId ||
+                        row.employeeId != key.employeeId || row.day != key.officialDate ||
+                        row.statusId == UUID(0,0) || row.revision <= 0) null
+                    else {
+                        remoteReads++
+                        P.Remote(P.Observation(key,P.statusDigest(row.statusId)),row.revision.toString())
+                    }
+                })
+        }
+
         fun removeTerminal(key: P.Key, entryId: UUID) = access { queue.removeTerminal(key, entryId) }
         fun removeAcknowledged(key: P.Key, entryId: UUID, baseline: P.Observation, remote: P.Remote, context: Q.ReadContext?) =
             access { queue.removeAcknowledged(key, entryId, baseline, remote, context) }

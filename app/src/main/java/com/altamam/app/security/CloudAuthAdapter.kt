@@ -12,6 +12,17 @@ internal class OrdinaryEditReservation internal constructor(
     override fun toString() = "OrdinaryEditReservation(redacted)"
 }
 
+/** Point-in-time observation of the exact natural key under the expected
+ * account/session. No receipt, mutation authorization or absence inference.
+ */
+internal class BaselineAttendanceObserved internal constructor(
+    val organizationId: UUID, val actorId: UUID, val sessionId: UUID,
+    val employeeId: UUID, val day: java.time.LocalDate, val statusId: UUID,
+    val revision: Long
+) {
+    override fun toString() = "BaselineAttendanceObserved(redacted)"
+}
+
 /** Disconnected worker-thread auth coordinator. No database writes, UI activation or token storage.
  * A server-confirmed identity is not an authorization decision; membership/session checks remain server-side.
  */
@@ -343,17 +354,6 @@ internal class CloudAuthAdapter(
         } finally { body.fill(0) }
     }
 
-
-    /** Point-in-time observation of the exact natural key under the expected
-     * account/session. No receipt, mutation authorization or absence inference.
-     */
-    class BaselineAttendanceObserved internal constructor(
-        val organizationId: UUID, val actorId: UUID, val sessionId: UUID,
-        val employeeId: UUID, val day: java.time.LocalDate, val statusId: UUID,
-        val revision: Long
-    ) {
-        override fun toString() = "BaselineAttendanceObserved(redacted)"
-    }
 
     fun readAttendanceBaseline(organization: UUID, actor: UUID, sessionId: UUID,
         role: CloudSessionPreflight.MembershipRole, employee: UUID, day: java.time.LocalDate,
