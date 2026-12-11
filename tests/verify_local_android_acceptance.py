@@ -22,7 +22,7 @@ class LocalAndroidAcceptanceTests(unittest.TestCase):
             (self.root / name).mkdir(parents=True, exist_ok=True)
         for name in FILES:
             shutil.copyfile(ROOT / name, self.root / name)
-        for name in ('run_local_android_acceptance.sh', 'check_instrumentation_result.py', 'check_build_integrity.py', 'acceptance_source_evidence.py', 'review_local_acceptance_evidence.py'):
+        for name in ('run_local_android_acceptance.sh', 'run_android_restart_probe.sh', 'check_instrumentation_result.py', 'check_build_integrity.py', 'acceptance_source_evidence.py', 'review_local_acceptance_evidence.py'):
             shutil.copyfile(ROOT / 'tests' / name, self.tests / name)
         self.sdk = self.root / 'sdk'
         self.env = dict(os.environ, ANDROID_HOME=str(self.sdk), ANDROID_SDK_ROOT=str(self.sdk),
@@ -42,6 +42,15 @@ case "$*" in
   'shell getprop sys.boot_completed') echo 1;;
   'shell pm list packages') printf 'package:android\n%s\n' "${MOCK_EXISTING:-}";;
   'install '*) [[ "${MOCK_INSTALL:-0}" == 0 ]];;
+  'shell am instrument '*'-e acceptance_restart_phase '*)
+    phase=$8
+    if [[ "$phase" == verify && "${MOCK_RESTART:-ok}" == missing ]]; then exit 0; fi
+    echo "PASS_RESTART: $phase"
+    if [[ "$phase" == verify && "${MOCK_RESTART:-ok}" == duplicate ]]; then echo "PASS_RESTART: $phase"; fi
+    if [[ "$phase" == verify && "${MOCK_RESTART:-ok}" == failure ]]; then echo 'FAIL: synthetic'; fi
+    echo 'INSTRUMENTATION_CODE: -1';;
+  'shell am force-stop com.altamam.app.acceptance') [[ "${MOCK_RESTART:-ok}" != stop ]];;
+  'shell pidof com.altamam.app.acceptance || true') if [[ "${MOCK_RESTART:-ok}" == pid ]]; then echo 123; fi;;
   'shell am instrument '*) printf '%s\n' "$MOCK_STAGES";;
   *) exit 9;;
 esac
@@ -122,6 +131,13 @@ if [[ ${MOCK_DRIFT:-0} == 1 ]]; then echo changed >> README.md; fi
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn('PASS: isolated local Android', result.stdout)
 
+    def test_restart_failure_blocks_local_acceptance(self):
+        for mode in ('missing', 'duplicate', 'failure', 'stop', 'pid'):
+            with self.subTest(mode=mode):
+                result = self.run_gate(MOCK_RESTART=mode)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn('PASS: isolated local Android instrumentation', result.stdout)
+
     def test_source_change_during_build_blocks_install(self):
         result = self.run_gate(MOCK_DRIFT='1')
         self.assertNotEqual(result.returncode, 0)
@@ -139,11 +155,15 @@ if [[ ${MOCK_DRIFT:-0} == 1 ]]; then echo changed >> README.md; fi
         self.assertIn('install app/build/outputs/apk/debug/app-debug.apk', self.calls())
         self.assertIn('install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk', self.calls())
         self.assertNotIn('uninstall', self.calls())
+        self.assertLess(self.calls().index('acceptance_restart_phase prepare'), self.calls().index('am force-stop'))
+        self.assertLess(self.calls().index('am force-stop'), self.calls().index('acceptance_restart_phase verify'))
         evidence = list(self.root.glob('altamam-local-acceptance.*'))
         self.assertEqual(len(evidence), 1)
         self.assertEqual(len((evidence[0]/'SHA256SUMS.txt').read_text().splitlines()), 2)
         self.assertEqual((evidence[0]/'exit-code.txt').read_text().strip(), '0')
         self.assertTrue((evidence[0]/'source.json').is_file())
+        self.assertIn('PASS_RESTART: prepare', (evidence[0]/'restart-prepare.log').read_text())
+        self.assertIn('PASS_RESTART: verify', (evidence[0]/'restart-verify.log').read_text())
 
 
 if __name__ == '__main__':

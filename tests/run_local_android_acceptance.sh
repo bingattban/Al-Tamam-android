@@ -60,6 +60,8 @@ sha256sum -c "$out/SHA256SUMS.txt"
 "$adb" -s "$serial" install "$test"
 timeout 600 "$adb" -s "$serial" shell am instrument -w -r com.altamam.app.acceptance.test/com.altamam.app.FoundationInstrumentation | tee "$out/instrumentation.log"
 python3 tests/check_instrumentation_result.py "$out/instrumentation.log"
+# Use the same restart probe as CI, with the exact SDK and explicit emulator.
+PATH="$sdk/platform-tools:$PATH" bash tests/run_android_restart_probe.sh "$serial" "$out"
 sha256sum -c "$out/SHA256SUMS.txt"
 python3 tests/acceptance_source_evidence.py verify "$out/source.json"
 printf '%s\n' 'PASS: isolated local Android instrumentation and exact APK checksums (not phase closure)'

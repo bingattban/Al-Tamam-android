@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AndroidRestartProbe(unittest.TestCase):
     def test_gate_requires_both_invocations_and_process_stop(self):
-        for mode in ("ok", "missing", "duplicate", "failure", "badcode", "stop", "pid", "physical"):
+        for mode in ("ok", "missing", "duplicate", "failure", "badcode", "contradictory", "wrongphase", "stop", "pid", "physical"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 adb = root / "adb"
@@ -28,6 +28,8 @@ case "$*" in
     echo "PASS_RESTART: $phase"
     if [[ "$phase" == verify && "$MODE" == duplicate ]]; then echo "PASS_RESTART: $phase"; fi
     if [[ "$phase" == verify && "$MODE" == failure ]]; then echo 'FAIL: synthetic'; fi
+    if [[ "$phase" == verify && "$MODE" == contradictory ]]; then echo 'INSTRUMENTATION_CODE: 0'; fi
+    if [[ "$phase" == verify && "$MODE" == wrongphase ]]; then echo 'PASS_RESTART: prepare'; fi
     if [[ "$phase" == verify && "$MODE" == badcode ]]; then echo 'INSTRUMENTATION_CODE: 0'; else echo 'INSTRUMENTATION_CODE: -1'; fi ;;
   *) exit 9 ;;
 esac
