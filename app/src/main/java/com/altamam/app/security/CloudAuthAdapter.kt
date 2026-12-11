@@ -251,6 +251,7 @@ internal class CloudAuthAdapter(
     fun readAttendanceReceipt(organization: UUID, role: CloudSessionPreflight.MembershipRole,
         employee: UUID, request: ByteArray, approvedOrigin: String,
         recoveryCurrent: () -> Boolean,
+        requireSigned: Boolean = false,
         open: ((java.net.URL) -> javax.net.ssl.HttpsURLConnection)? = null
     ): AttendanceReceiptClient.Result {
         fun recoveryLive(): Boolean = try { recoveryCurrent() } catch (_: Exception) { false }
@@ -317,7 +318,7 @@ internal class CloudAuthAdapter(
             val result = try {
                 val client = AttendanceReceiptClient(approvedOrigin,
                     AttendanceEditClient.Session(organization, old.userId, sid, old.accessToken),
-                    ::current, open)
+                    ::current, requireSigned, open)
                 if (!scope() || !current()) AttendanceReceiptClient.Result.NotSent
                 else {
                     attempted = true
