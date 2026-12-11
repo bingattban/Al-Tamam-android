@@ -23,6 +23,18 @@ internal class BaselineAttendanceObserved internal constructor(
     override fun toString() = "BaselineAttendanceObserved(redacted)"
 }
 
+/** Fresh exact read-scope observation; invalidated by any new Auth operation.
+ * Only a point-in-time server observation, never write authorization.
+ */
+internal class BaselineScopeObserved internal constructor(
+    val organizationId: UUID, val actorId: UUID, val sessionId: UUID,
+    val employeeId: UUID, val day: java.time.LocalDate,
+    private val live: () -> Boolean
+) {
+    fun isCurrent(): Boolean = try { live() } catch (_: Exception) { false }
+    override fun toString() = "BaselineScopeObserved(redacted)"
+}
+
 /** Disconnected worker-thread auth coordinator. No database writes, UI activation or token storage.
  * A server-confirmed identity is not an authorization decision; membership/session checks remain server-side.
  */
@@ -64,9 +76,11 @@ internal class CloudAuthAdapter(
     private var pending: Ticket? = null
     private var editBinding: EditBinding? = null
     private var lastDailyBoard: Result.DailyBoardObserved? = null
+    private var baselineScopeMarker: Any? = null
 
     @Synchronized private fun begin(preserveEdit: Boolean = false): Ticket? {
         if (pending != null) return null
+        baselineScopeMarker = null
         if (!preserveEdit) { editBinding = null; lastDailyBoard = null }
         return Ticket(active, activeVerifiedAt, activeOrganizationId).also {
             pending = it; active = null; activeVerifiedAt = null; activeOrganizationId = null
@@ -90,7 +104,7 @@ internal class CloudAuthAdapter(
     @Synchronized private fun cancelled(ticket: Ticket): Boolean = pending !== ticket || ticket.cancelled
 
     /** Immediately invalidate local state, including any in-flight reply. No remote revocation claim. */
-    @Synchronized fun clear() { editBinding = null; lastDailyBoard = null; active = null; activeVerifiedAt = null; activeOrganizationId = null; pending?.cancelled = true }
+    @Synchronized fun clear() { baselineScopeMarker = null; editBinding = null; lastDailyBoard = null; active = null; activeVerifiedAt = null; activeOrganizationId = null; pending?.cancelled = true }
 
     /** Opaque flow; callers never receive the access token or client instance. */
     internal inner class BoundAttendanceEdit internal constructor() {
@@ -358,7 +372,19 @@ internal class CloudAuthAdapter(
     fun readAttendanceBaseline(organization: UUID, actor: UUID, sessionId: UUID,
         role: CloudSessionPreflight.MembershipRole, employee: UUID, day: java.time.LocalDate,
         recoveryCurrent: () -> Boolean
-    ): BaselineAttendanceObserved? {
+    ): BaselineAttendanceObserved? =
+        observeBaseline(organization,actor,sessionId,role,employee,day,recoveryCurrent,true)?.second
+
+    fun readAttendanceBaselineScope(organization: UUID, actor: UUID, sessionId: UUID,
+        role: CloudSessionPreflight.MembershipRole, employee: UUID, day: java.time.LocalDate,
+        recoveryCurrent: () -> Boolean
+    ): BaselineScopeObserved? =
+        observeBaseline(organization,actor,sessionId,role,employee,day,recoveryCurrent,false)?.first
+
+    private fun observeBaseline(organization: UUID, actor: UUID, sessionId: UUID,
+        role: CloudSessionPreflight.MembershipRole, employee: UUID, day: java.time.LocalDate,
+        recoveryCurrent: () -> Boolean, includeRow: Boolean
+    ): Pair<BaselineScopeObserved,BaselineAttendanceObserved?>? {
         fun recoveryLive(): Boolean = try { recoveryCurrent() } catch (_: Exception) { false }
         if (listOf(organization,actor,sessionId,employee).any { it == UUID(0,0) } ||
             day.year !in 1..9999 || !recoveryLive()) return null
@@ -405,11 +431,11 @@ internal class CloudAuthAdapter(
             }
         var row: CloudSessionPreflight.DailyAttendance? = null
         val valid = try {
-            scope() && observe(requireNotNull(config.attendanceBaselineRequest(organization,employee,day,old.accessToken))) {
+            scope() && (!includeRow || (observe(requireNotNull(config.attendanceBaselineRequest(organization,employee,day,old.accessToken))) {
                 val exact = CloudSessionPreflight.parseDailyAttendance(it,organization,day)?.singleOrNull()
                 row = exact?.takeIf { r -> r.employeeId == employee }
                 row != null
-            } && scope() && current()
+            } && scope())) && current()
         } catch (_: Exception) { false }
         val stillLive = recoveryLive()
         return synchronized(this) {
@@ -418,7 +444,19 @@ internal class CloudAuthAdapter(
                 if (accepted) Result.MembershipObserved(organization,actor,role)
                 else Result.Rejected(Failure.SCOPE_REJECTED),last)
             if (result !is Result.MembershipObserved) null
-            else row?.let { BaselineAttendanceObserved(organization,actor,sessionId,employee,day,it.statusId,it.revision) }
+            else {
+                val marker = Any()
+                baselineScopeMarker = marker
+                val proof = BaselineScopeObserved(organization,actor,sessionId,employee,day) {
+                    synchronized(this) {
+                        val now = elapsedMs()
+                        baselineScopeMarker === marker && pending == null &&
+                            activeOrganizationId == organization && now >= last &&
+                            active?.let { it.userId == actor && it.usableAt(now) } == true
+                    }
+                }
+                proof to row?.let { BaselineAttendanceObserved(organization,actor,sessionId,employee,day,it.statusId,it.revision) }
+            }
         }
     }
 
