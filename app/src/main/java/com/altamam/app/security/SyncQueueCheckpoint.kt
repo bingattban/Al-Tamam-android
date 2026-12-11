@@ -198,3 +198,166 @@ internal class SyncQueueCheckpoint(file: File, private val encryptionKey: Secret
         private const val MAX_BYTES = 1024 * 1024
     }
 }
+
+/** Separate encrypted, account-scoped common baseline. Never stores attendance
+ * rows or authorizes a write. Explicit provisioning and a dedicated AES key
+ * are required. Atomic replacement and readback do not prevent filesystem rollback.
+ */
+internal class AttendanceBaselineStore(file: File, val account: AttendanceSyncQueue.AccountScope,
+    private val key: SecretKey, create: Boolean) : AutoCloseable {
+    private val target = file.absoluteFile
+    private val folder = checkNotNull(target.parentFile)
+    private val guard: RandomAccessFile
+    private val lock: java.nio.channels.FileLock
+    private var closed = false
+    private var failed = false
+
+    init {
+        require(folder.isDirectory && folder.canonicalFile == folder.absoluteFile &&
+            target.name.endsWith(".baseline") && key.algorithm.equals("AES",true))
+        val guardFile = File(folder,target.name+".lock")
+        check(!Files.isSymbolicLink(target.toPath()) && !Files.isSymbolicLink(guardFile.toPath()))
+        guard = RandomAccessFile(guardFile,"rw")
+        try { lock = checkNotNull(guard.channel.tryLock()) }
+        catch (failure: Throwable) { guard.close(); throw failure }
+        try {
+            if (create) {
+                check(!target.exists())
+                save(emptyMap(), { true })
+            } else { load() }
+        } catch (failure: Throwable) {
+            close()
+            throw failure
+        }
+    }
+
+    private fun aad(cipher: Cipher) {
+        cipher.updateAAD(HEADER)
+        cipher.updateAAD(("altamam-baseline-v1:"+account.organizationId+":"+account.actorId+":"+target.path)
+            .toByteArray(Charsets.UTF_8))
+    }
+
+    private fun canonicalRevision(raw: String?): Long? =
+        raw?.toLongOrNull()?.takeIf { it > 0 && it.toString()==raw }
+
+    private fun load(): Map<Policy.Key,Policy.Remote> {
+        check(!closed && !failed && !Files.isSymbolicLink(target.toPath()) &&
+            target.isFile && target.length() in 36L..LIMIT.toLong())
+        val raw = target.inputStream().use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                check(n > 0 && out.size()+n <= LIMIT)
+                out.write(buffer,0,n)
+            }
+            out.toByteArray()
+        }
+        try {
+            check(raw.size >= 36 && raw.copyOfRange(0,4).contentEquals(HEADER))
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,raw.copyOfRange(4,16)))
+            aad(cipher)
+            val body = cipher.doFinal(raw,16,raw.size-16)
+            try {
+                return DataInputStream(ByteArrayInputStream(body)).use { input ->
+                    check(input.readInt()==MAGIC)
+                    val count = input.readInt()
+                    check(count in 0..MAX_RECORDS)
+                    val records = linkedMapOf<Policy.Key,Policy.Remote>()
+                    repeat(count) {
+                        val k = Policy.Key(account.organizationId,UUID.fromString(input.readUTF()),
+                            LocalDate.parse(input.readUTF()))
+                        val content = Policy.Content.Present(input.readUTF())
+                        val revision = input.readUTF()
+                        check(canonicalRevision(revision)!=null)
+                        check(records.put(k,Policy.Remote(Policy.Observation(k,content),revision))==null)
+                    }
+                    check(input.read()==-1)
+                    records
+                }
+            } finally { body.fill(0) }
+        } finally { raw.fill(0) }
+    }
+
+    private fun save(records: Map<Policy.Key,Policy.Remote>, current: () -> Boolean): Boolean {
+        check(!closed && !failed && records.size<=MAX_RECORDS)
+        val out = ByteArrayOutputStream()
+        DataOutputStream(out).use { data ->
+            data.writeInt(MAGIC); data.writeInt(records.size)
+            records.forEach { (k,r) ->
+                check(k.organizationId==account.organizationId && r.observation.key==k &&
+                    canonicalRevision(r.revision)!=null)
+                data.writeUTF(k.employeeId.toString()); data.writeUTF(k.officialDate.toString())
+                data.writeUTF((r.observation.content as Policy.Content.Present).digest)
+                data.writeUTF(checkNotNull(r.revision))
+            }
+        }
+        val body=out.toByteArray()
+        val payload=try {
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE,key)
+            check(cipher.iv.size==12); aad(cipher)
+            HEADER+cipher.iv+cipher.doFinal(body)
+        } finally { body.fill(0) }
+        try {
+            check(payload.size<=LIMIT)
+            val temp=File.createTempFile("baseline_",".pending",folder)
+            try {
+                FileOutputStream(temp).use { it.write(payload); it.fd.sync() }
+                if (!current()) return false
+                check(!Files.isSymbolicLink(target.toPath()))
+                Files.move(temp.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING)
+                FileChannel.open(folder.toPath(),StandardOpenOption.READ).use { it.force(true) }
+                return true
+            } finally { temp.delete() }
+        } finally { payload.fill(0) }
+    }
+
+    @Synchronized
+    fun read(k: Policy.Key): Policy.Remote? {
+        if (closed || failed || k.organizationId!=account.organizationId) return null
+        return try { load()[k] } catch (_: Exception) { failed=true; null }
+    }
+
+    /** Monotonic per employee/day. Same revision with different content is
+     * rejected; a previous higher revision is never silently replaced.
+     */
+    @Synchronized
+    fun persist(value: Policy.Remote, current: () -> Boolean): Boolean {
+        if (closed || failed || !current()) return false
+        val k=value.observation.key
+        val revision=canonicalRevision(value.revision) ?: return false
+        if (k.organizationId!=account.organizationId || value.observation.content !is Policy.Content.Present)
+            return false
+        return try {
+            val records=load().toMutableMap()
+            val previous=records[k]
+            if (previous!=null) {
+                val prior=checkNotNull(canonicalRevision(previous.revision))
+                if (prior>revision || (prior==revision && previous.observation.content!=value.observation.content))
+                    return false
+                if (prior==revision) return current()
+            }
+            if (previous==null && records.size>=MAX_RECORDS) return false
+            records[k]=value
+            save(records,current)
+        } catch (_: Exception) { failed=true; false }
+    }
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        closed=true
+        try { lock.release() } finally { guard.close() }
+    }
+
+    companion object {
+        private const val MAGIC=0x41544231
+        private val HEADER="ATBE".toByteArray(Charsets.US_ASCII)
+        private const val LIMIT=1024*1024
+        private const val MAX_RECORDS=4096
+    }
+}

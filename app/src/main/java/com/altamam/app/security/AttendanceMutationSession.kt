@@ -302,6 +302,23 @@ internal class AttendanceMutationSession private constructor(
             }
         }
 
+
+        /** Explicit durable baseline adapter. The caller owns its lifecycle
+         * and supplies independent current local/remote observations.
+         * Store account must agree with the verified read context.
+         */
+        fun completeWithBaselineStore(key: P.Key, entryId: UUID,
+            store: AttendanceBaselineStore,
+            readContext: () -> Q.ReadContext?,
+            readLocal: () -> P.Observation?,
+            readRemote: () -> P.Remote?
+        ): Boolean {
+            if (store.account.organizationId != key.organizationId) return false
+            return completeAcknowledgedBaseline(key,entryId,
+                { readContext()?.takeIf { it.actorId == store.account.actorId } },
+                readLocal,readRemote,store::persist,{ store.read(key) })
+        }
+
         fun removeTerminal(key: P.Key, entryId: UUID) = access { queue.removeTerminal(key, entryId) }
         fun removeAcknowledged(key: P.Key, entryId: UUID, baseline: P.Observation, remote: P.Remote, context: Q.ReadContext?) =
             access { queue.removeAcknowledged(key, entryId, baseline, remote, context) }

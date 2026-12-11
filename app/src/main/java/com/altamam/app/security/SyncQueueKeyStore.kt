@@ -49,6 +49,38 @@ internal class SyncQueueKeyStore private constructor(
         previous?.close()
     }
 
+
+    /** Separate explicit provisioning, never reuse the queue key or create a
+     * missing half on reopen. Caller owns and closes the returned handle.
+     */
+    fun openBaseline(account: AttendanceSyncQueue.AccountScope, create: Boolean): AttendanceBaselineStore =
+        synchronized(processLock) {
+            val base=root.canonicalFile
+            check(base.isDirectory)
+            val folder=File(base,"attendance_baselines")
+            if (create) check(folder.isDirectory || folder.mkdir())
+            check(folder.isDirectory && folder.canonicalFile==folder)
+            FileChannel.open(base.toPath(),StandardOpenOption.READ).use { it.force(true) }
+            val identity=accountIdentity(account)
+            val target=File(folder,"$identity.baseline")
+            val alias="altamam_attendance_baseline_v1_$identity"
+            val provision=File(folder,"$identity.provision.lock")
+            check(!java.nio.file.Files.isSymbolicLink(provision.toPath()) &&
+                !java.nio.file.Files.isSymbolicLink(target.toPath()))
+            RandomAccessFile(provision,"rw").use { guard ->
+                guard.channel.lock().use {
+                    val key=if (create) {
+                        check(!target.exists() && !keys.exists(alias))
+                        keys.create(alias)
+                    } else {
+                        check(target.isFile && keys.exists(alias))
+                        checkNotNull(keys.load(alias))
+                    }
+                    AttendanceBaselineStore(target,account,key,create)
+                }
+            }
+        }
+
     private fun openInternal(identity: String, create: Boolean, nowMs: Long, capacity: Int,
                              account: AttendanceSyncQueue.AccountScope?): AttendanceSyncQueue {
         require(identity.matches(Regex("[A-Za-z0-9_-]{1,80}")))
