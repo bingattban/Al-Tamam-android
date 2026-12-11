@@ -77,9 +77,10 @@ object MembershipInstrumentationChecks {
                 check(repo.approveDailyStatus(listOf(employee.id),present,day(0),day(0),"DEMO return",expectedPreviewSignature=next.signature)==1)
                 check(repo.getEmployeeProfile(employee.id).currentStreak?.daysCount==1)
                 val passphrase="DEMO-J07-backup-${UUID.randomUUID()}"
-                val backup=repo.createEncryptedBackup(passphrase)
-                check(repo.verifyBackup(backup,passphrase).contains("لم تُستعد بعد"))
-                repo.restoreEncryptedBackup(backup,passphrase,password)
+                BackupApprovalIsolationChecks.run(context,passphrase,
+                    create = { repo.createEncryptedBackup(passphrase) },
+                    verify = { backup -> check(repo.verifyBackup(backup,passphrase).contains("لم تُستعد بعد")) },
+                    restore = { backup -> repo.restoreEncryptedBackup(backup,passphrase,password) })
                 repo.login("superadmin",password)
                 check(repo.getEmployeeProfile(employee.id).membershipPeriods.size==2)
                 check(count("SELECT count(*) FROM excluded_attendance WHERE employee_id=?",arrayOf(employee.id))==6)
