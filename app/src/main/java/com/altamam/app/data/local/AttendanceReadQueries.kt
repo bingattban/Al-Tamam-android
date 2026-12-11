@@ -83,3 +83,61 @@ internal fun loadMonthlyAttendancePage(db: SQLiteDatabase, startDate: String, en
     }
     return byEmployee
 }
+
+/** Local point-in-time observation. The SQLite version is NOT a cloud revision.
+ * No inferred identity, authentication, write authority or commit evidence.
+ */
+internal class MappedLocalAttendance internal constructor(
+    val organizationId: java.util.UUID,
+    val sourceLineage: java.util.UUID,
+    val employeeId: java.util.UUID,
+    val day: java.time.LocalDate,
+    val statusId: java.util.UUID,
+    val localVersion: Long
+) {
+    override fun toString() = "MappedLocalAttendance(redacted)"
+}
+
+/** Read exactly one local natural key using a separately reviewed migration
+ * identity plan. The trusted caller must supply the actual source database,
+ * its independently pinned lineage/organization and a current read checkpoint.
+ * No UUID guessing, employee-code matching, migration or attendance writes.
+ */
+internal fun readMappedLocalAttendance(db: SQLiteDatabase,
+    approved: MigrationIdentityMap.Plan?, expectedScope: MigrationIdentityMap.Scope,
+    employeeId: java.util.UUID, day: java.time.LocalDate,
+    current: () -> Boolean
+): MappedLocalAttendance? {
+    fun live() = try { current() } catch (_: Exception) { false }
+    if (approved == null || approved.scope != expectedScope ||
+        expectedScope.organization == java.util.UUID(0,0) ||
+        expectedScope.sourceLineage == java.util.UUID(0,0) ||
+        employeeId == java.util.UUID(0,0) || day.year !in 1..9999 || !live()) return null
+    return try {
+        val employee = approved.entries.entries.singleOrNull {
+            it.key.kind == MigrationIdentityMap.Kind.EMPLOYEE && it.value == employeeId
+        }?.key?.localId ?: return null
+        if (!live()) return null
+        val observed = db.rawQuery("""
+            SELECT d.employee_id, d.attendance_date, d.status_id, d.version
+            FROM daily_attendance d
+            JOIN employees e ON e.id = d.employee_id
+            JOIN statuses s ON s.id = d.status_id
+            WHERE d.employee_id = ? AND d.attendance_date = ?
+              AND NOT EXISTS (SELECT 1 FROM system_meta WHERE meta_key = 'integrity_restore_mode')
+            LIMIT 2
+        """.trimIndent(), arrayOf(employee,day.toString())).use { cursor ->
+            if (!cursor.moveToNext() || !live()) return null
+            if ((0..2).any { cursor.getType(it) != android.database.Cursor.FIELD_TYPE_STRING } ||
+                cursor.getType(3) != android.database.Cursor.FIELD_TYPE_INTEGER ||
+                cursor.getString(0) != employee || cursor.getString(1) != day.toString()) return null
+            val localStatus = cursor.getString(2)
+            val version = cursor.getLong(3)
+            if (version <= 0 || cursor.moveToNext() || !live()) return null
+            val cloudStatus = approved.resolve(MigrationIdentityMap.Kind.STATUS,localStatus)
+            MappedLocalAttendance(expectedScope.organization,expectedScope.sourceLineage,
+                employeeId,day,cloudStatus,version)
+        }
+        observed.takeIf { live() }
+    } catch (_: Exception) { null }
+}
