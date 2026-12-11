@@ -133,6 +133,14 @@ printf 'CI_DATE_GUARD: official date=%s\n' "$device_day"
 TIMEFORMAT='CI_TIMING instrumentation %3R seconds'
 time timeout 600 adb shell am instrument -w -r "${instrumentation_args[@]}" com.altamam.app.acceptance.test/com.altamam.app.FoundationInstrumentation | tee "$log"
 python3 tests/ci_device_date_guard.py check "$device_day"
+# The separate process-restart gate runs only after the original foundation
+# instrumentation. Failure prevents recording or publishing device evidence.
+if [[ "$partition_name" == foundation || "$partition_name" == full ]]; then
+    restart_log="$RUNNER_TEMP/altamam-restart-probe.log"
+    bash tests/run_android_restart_probe.sh | tee "$restart_log"
+    [[ $(grep -Fxc 'PASS_RESTART_PROBE: approval and encrypted baseline survived distinct Android processes' "$restart_log") == 1 ]]
+    printf '%s\n' 'PASS_RESTART_PROBE: approval and encrypted baseline survived distinct Android processes' >> "$log"
+fi
 if [[ "$partition_name" != full ]]; then
     python3 tests/ci_parallel_evidence.py record "$CI_PREBUILT_DIR" "$partition_name" "$log" "$RUNNER_TEMP/altamam-shard-evidence"
     exit 0
