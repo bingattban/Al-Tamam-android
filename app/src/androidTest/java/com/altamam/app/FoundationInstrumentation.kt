@@ -87,7 +87,7 @@ class FoundationInstrumentation : Instrumentation() {
             runCheck("exerciseArabicPdf", "arabic-pdf") { exerciseArabicPdf() }
             runCheck("exerciseBackupDirectoryDurability", "backup-durability") { exerciseBackupDirectoryDurability() }
             runCheck("exerciseExcelXmlSecurity", "excel-xml") { exerciseExcelXmlSecurity() }
-            runCheck("exerciseSyncKeyStore", "sync-keystore") { exerciseSyncKeyStore() }
+            runCheck("exerciseSyncKeyStore", "sync-keystore") { exerciseSyncKeyStore(); exerciseBaselineKeyStore() }
             runCheck("MigrationApprovalKeyChecks", "migration-approval-keystore") { MigrationApprovalKeyChecks.run(targetContext) }
             if (partitionName != "full") {
                 result.putString("stream", "\n" + evidence() + "PASS: device partition $partitionName\n")
@@ -127,6 +127,69 @@ class FoundationInstrumentation : Instrumentation() {
         } finally {
             store.deleteEntry(alias)
             for (suffix in listOf(".sync", ".sync.lock", ".provision.lock")) File(folder, id + suffix).delete()
+        }
+    }
+
+
+    /** Extend the existing foundation stage with the real Android baseline key
+     * provider. Unique synthetic accounts only; never modify existing files. */
+    private fun exerciseBaselineKeyStore() {
+        val org = UUID.randomUUID()
+        val account = com.altamam.app.security.AttendanceSyncQueue.AccountScope(org, UUID.randomUUID())
+        val other = com.altamam.app.security.AttendanceSyncQueue.AccountScope(org, UUID.randomUUID())
+        val key = com.altamam.app.security.AttendanceSyncPreflight.Key(org, UUID.randomUUID(), LocalDate.of(2026,12,10))
+        val digest = com.altamam.app.security.AttendanceSyncPreflight.statusDigest(UUID.randomUUID())
+        val local = com.altamam.app.security.AttendanceSyncPreflight.Observation(key,digest)
+        val exact = com.altamam.app.security.AttendanceSyncPreflight.Remote(local,"1")
+        val later = com.altamam.app.security.AttendanceSyncPreflight.Remote(local,"2")
+        val folder = File(targetContext.noBackupFilesDir.canonicalFile,"attendance_baselines")
+        val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val identities = listOf(account,other).map { com.altamam.app.security.SyncQueueKeyStore.accountIdentity(it) }
+        val aliases = identities.map { "altamam_attendance_baseline_v1_$it" }
+        val files = identities.map { File(folder,"$it.baseline") }
+        val suffixes = listOf(".baseline",".baseline.lock",".provision.lock")
+        check(aliases.none { store.containsAlias(it) })
+        check(identities.none { identity -> suffixes.any { File(folder,identity+it).exists() } })
+        val factory = com.altamam.app.security.SyncQueueKeyStore(targetContext)
+        try {
+            factory.openBaseline(account,true).use {
+                check(it.read(key)==null)
+                check(!it.persist(exact){false})
+                check(it.persist(exact){true})
+                check(it.read(key)?.revision=="1")
+                check(it.persist(later){true})
+                check(!it.persist(exact){true})
+            }
+            factory.openBaseline(other,true).use { check(it.read(key)==null) }
+            check(aliases.all { store.getKey(it,null)?.let { k -> k.algorithm=="AES" && k.encoded==null }==true })
+            com.altamam.app.security.SyncQueueKeyStore(targetContext).openBaseline(account,false).use {
+                check(it.read(key)?.revision=="2")
+                check(it.read(key)?.observation?.content==digest)
+            }
+            val original=files[0].readBytes()
+            check(original.copyOfRange(0,4).contentEquals("ATBE".toByteArray(Charsets.US_ASCII)))
+            val damaged=original.copyOf()
+            damaged[damaged.lastIndex]=(damaged.last().toInt() xor 1).toByte()
+            files[0].writeBytes(damaged)
+            check(runCatching { factory.openBaseline(account,false).close() }.isFailure)
+            check(runCatching { factory.openBaseline(account,true).close() }.isFailure)
+            check(files[0].readBytes().contentEquals(damaged))
+            files[0].writeBytes(original)
+            check(files[0].delete())
+            check(runCatching { factory.openBaseline(account,false).close() }.isFailure)
+            check(runCatching { factory.openBaseline(account,true).close() }.isFailure)
+            check(!files[0].exists() && store.containsAlias(aliases[0]))
+            files[0].writeBytes(original)
+            factory.openBaseline(account,false).use { check(it.read(key)?.revision=="2") }
+            store.deleteEntry(aliases[0])
+            check(runCatching { factory.openBaseline(account,false).close() }.isFailure)
+            check(runCatching { factory.openBaseline(account,true).close() }.isFailure)
+            check(files[0].readBytes().contentEquals(original))
+            check(!store.containsAlias(aliases[0]))
+            factory.openBaseline(other,false).use { check(it.read(key)==null) }
+        } finally {
+            aliases.forEach { if(store.containsAlias(it)) store.deleteEntry(it) }
+            identities.forEach { identity -> suffixes.forEach { File(folder,identity+it).delete() } }
         }
     }
 
