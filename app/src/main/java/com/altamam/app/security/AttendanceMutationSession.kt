@@ -391,24 +391,33 @@ internal class AttendanceMutationSession private constructor(
                 }
             }
             var localVersion: Long? = null
-            return completeOwnedBaseline(key,entryId,readContext,
+            var remoteReads = 0
+            fun localObservation(): P.Observation? {
+                val row = if (current()) readLocal(::current) else null
+                if (row == null || !current() || row.organizationId != key.organizationId ||
+                    row.sourceLineage != sourceLineage || row.employeeId != key.employeeId ||
+                    row.day != key.officialDate || row.statusId == UUID(0,0) || row.localVersion <= 0 ||
+                    (localVersion != null && row.localVersion != localVersion)) return null
+                localVersion = row.localVersion
+                return P.Observation(key,P.statusDigest(row.statusId))
+            }
+            return completeOwnedBaseline(key,entryId,
                 {
-                    val row = if (current()) readLocal(::current) else null
-                    if (row == null || !current() || row.organizationId != key.organizationId ||
-                        row.sourceLineage != sourceLineage || row.employeeId != key.employeeId ||
-                        row.day != key.officialDate || row.statusId == UUID(0,0) || row.localVersion <= 0 ||
-                        (localVersion != null && row.localVersion != localVersion)) null
-                    else {
-                        localVersion = row.localVersion
-                        P.Observation(key,P.statusDigest(row.statusId))
-                    }
-                }, {
+                    // Recheck local data after the second remote read too. This is
+                    // still a point-in-time comparison, not a cross-database transaction.
+                    if (!current() || (remoteReads >= 2 &&
+                        localObservation()?.content != P.Content.Present(candidate.digest))) null
+                    else readContext()
+                }, ::localObservation, {
                     val row = if (current()) readRemote(::current) else null
                     if (row == null || !current() || row.organizationId != key.organizationId ||
                         row.actorId != actor || row.sessionId != sessionId ||
                         row.employeeId != key.employeeId || row.day != key.officialDate ||
                         row.statusId == UUID(0,0) || row.revision <= 0) null
-                    else P.Remote(P.Observation(key,P.statusDigest(row.statusId)),row.revision.toString())
+                    else {
+                        remoteReads++
+                        P.Remote(P.Observation(key,P.statusDigest(row.statusId)),row.revision.toString())
+                    }
                 })
         }
 
