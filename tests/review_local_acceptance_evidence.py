@@ -51,6 +51,21 @@ def markers_present(text, markers):
     return all(lines.count(marker) == 1 for marker in markers) and not any(line.lstrip().startswith(('FAIL:', 'BLOCKED:', 'ERROR:', 'Traceback (')) for line in lines)
 
 
+def restart_logs_pass(prepare, verify):
+    """Consistency only; neither unsigned log proves a trusted device."""
+    for phase, text in (('prepare', prepare), ('verify', verify)):
+        lines = text.splitlines()
+        if not markers_present(text, ('PASS_RESTART: ' + phase,)):
+            return False
+        if [line.strip() for line in lines if line.lstrip().startswith('PASS_RESTART:')] != ['PASS_RESTART: ' + phase]:
+            return False
+        if [line.strip() for line in lines if line.lstrip().startswith('INSTRUMENTATION_CODE:')] != ['INSTRUMENTATION_CODE: -1']:
+            return False
+        if any('INSTRUMENTATION_FAILED' in line or 'INSTRUMENTATION_ABORTED' in line for line in lines):
+            return False
+    return True
+
+
 def unittest_pass(text):
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     summaries = [i for i, line in enumerate(lines)
@@ -181,7 +196,7 @@ def review(source, evidence, mode, *, verify_apks=False, android_sdk=None):
     verify_apks = verify_apks or android_sdk is not None
     manifest = source_inventory(source)
     names = ['source.json', 'exit-code.txt']
-    names += (['build.log', 'permissions.txt', 'test-permissions.txt', 'SHA256SUMS.txt', 'instrumentation.log'] if mode == 'android'
+    names += (['build.log', 'permissions.txt', 'test-permissions.txt', 'SHA256SUMS.txt', 'instrumentation.log', 'restart-prepare.log', 'restart-verify.log'] if mode == 'android'
               else ['host.log', 'jwt.log', 'postgresql.log'] if mode == 'postgresql' else ['migration.log'])
     files = {name: read_file(evidence, name) for name in names}
     if files['source.json'] != manifest or files['exit-code.txt'] != b'0\n':
@@ -193,7 +208,8 @@ def review(source, evidence, mode, *, verify_apks=False, android_sdk=None):
         ok = (markers_present(texts['build.log'], BUILD_MARKERS)
               and local_apk_permissions(texts['permissions.txt'])
               and local_apk_permissions(texts['test-permissions.txt'], test_apk=True)
-              and checksums_valid and accepted(texts['instrumentation.log']))
+              and checksums_valid and accepted(texts['instrumentation.log'])
+              and restart_logs_pass(texts['restart-prepare.log'], texts['restart-verify.log']))
     elif mode == 'postgresql':
         ok = cloud_logs_pass(texts['host.log'], texts['jwt.log'], texts['postgresql.log'])
     else:
