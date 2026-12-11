@@ -23,11 +23,15 @@ class FoundationInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         partitionName = arguments?.getString("ci_partition") ?: "full"
+        restartPhase = arguments?.getString("restart_phase")
+        restartRun = arguments?.getString("restart_run")
         start()
     }
 
     private var activeCheck = "initialization"
     private var partitionName = "full"
+    private var restartPhase: String? = null
+    private var restartRun: String? = null
     private var selectedChecks: Set<String>? = null
     private val partitions = mapOf(
         "attendance" to setOf("RepositoryAttendanceChecks"),
@@ -69,6 +73,15 @@ class FoundationInstrumentation : Instrumentation() {
             }
         }
         try {
+            if (restartPhase != null || restartRun != null) {
+                activeCheck = "AndroidRestartChecks"
+                check(partitionName == "full")
+                val phase = checkNotNull(restartPhase)
+                AndroidRestartChecks.run(targetContext,phase,checkNotNull(restartRun))
+                result.putString("stream", "\nPASS_RESTART: $phase\n")
+                finish(Activity.RESULT_OK,result)
+                return
+            }
             runCheck("exerciseFreshDatabase", "fresh-database") { exerciseFreshDatabase() }
             runCheck("exerciseUpgrade", "upgrade") { exerciseUpgrade() }
             runCheck("ReminderMigrationChecks", "reminder-migration") { ReminderMigrationChecks.run(targetContext) }
