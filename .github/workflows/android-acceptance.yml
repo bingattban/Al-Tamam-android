@@ -44,7 +44,7 @@ on:
         type: boolean
         default: false
       separate_dependency_reports:
-        description: Run four separate Gradle dependency report commands for comparison
+        description: Use separate Gradle dependency and Release checks for baseline comparison
         type: boolean
         default: false
 permissions:
@@ -244,6 +244,8 @@ jobs:
           gradle-home-cache-excludes: |
             caches/build-cache-1
       - name: Build and review unsigned local Release
+        env:
+          CI_BATCH_RELEASE_CHECKS: ${{ inputs.separate_dependency_reports != true }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
