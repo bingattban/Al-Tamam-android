@@ -149,6 +149,14 @@ run() {
                 fi
             done
         fi
+        if [[ " $* " == *" :app:ciReleaseDependencies "* ]]; then
+            for configuration in releaseCompileClasspath releaseRuntimeClasspath; do
+                if [[ $(grep -Ec "^${configuration}([[:space:]]|$)" "$log_dir/$label-attempt-$attempt.log" || true) != 1 ]]; then
+                    printf 'FAIL: missing or repeated Release dependency report: %s\n' "$configuration" >&2
+                    return 1
+                fi
+            done
+        fi
         printf 'PASS: %s\n' "$label"
         return 0
     else
@@ -195,10 +203,20 @@ if [[ "$1" == normal || "$1" == release ]]; then
         configuration=releaseRuntimeClasspath
         compile_configuration=releaseCompileClasspath
     fi
+    # Only the CI unsigned Release review opts in. Keep the baseline local and
+    # manual comparison path, all checks, and assembly in a separate invocation.
+    if [[ "$1" == release && "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true &&
+          "${CI_BATCH_RELEASE_CHECKS:-false}" == true && $# -eq 1 ]]; then
+        printf '%s\n' 'CI_RELEASE_CHECK_MODE: batch'
+        run compile-dependencies -PacceptanceSandbox=false -PsqlcipherProbe=false --init-script tests/ci_release_dependency_reports.gradle :app:ciReleaseDependencies
+        run lint -PacceptanceSandbox=false -PsqlcipherProbe=false :app:compileReleaseKotlin :app:lintRelease
+    else
+        printf '%s\n' 'CI_RELEASE_CHECK_MODE: separate'
     run compile-dependencies -PacceptanceSandbox=false -PsqlcipherProbe=false :app:dependencies --configuration "$compile_configuration"
     run runtime-dependencies -PacceptanceSandbox=false -PsqlcipherProbe=false :app:dependencies --configuration "$configuration"
     run kotlin-compile -PacceptanceSandbox=false -PsqlcipherProbe=false ":app:compile${variant}Kotlin"
     run lint -PacceptanceSandbox=false -PsqlcipherProbe=false ":app:lint$variant"
+    fi
     run assemble -PacceptanceSandbox=false -PsqlcipherProbe=false ":app:assemble$variant"
     printf 'Build commands passed for %s variant of com.altamam.app; signing, APK identity and device tests remain separate.\n' "$1"
     exit 0

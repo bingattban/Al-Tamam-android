@@ -44,7 +44,7 @@ on:
         type: boolean
         default: false
       separate_dependency_reports:
-        description: Run four separate Gradle dependency report commands for comparison
+        description: Use separate Gradle dependency and Release checks for baseline comparison
         type: boolean
         default: false
 permissions:
@@ -244,11 +244,14 @@ jobs:
           gradle-home-cache-excludes: |
             caches/build-cache-1
       - name: Build and review unsigned local Release
+        env:
+          CI_BATCH_RELEASE_CHECKS: ${{ inputs.separate_dependency_reports != true }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           bash tests/prepare_android_sdk.sh --build-only
-          bash tests/run_android_release_review.sh
+          TIMEFORMAT='CI_TIMING release-review-total %3R seconds'
+          time bash tests/run_android_release_review.sh
       - name: Verify exact tested APK and checksum
         run: |
           cd "$RUNNER_TEMP/altamam-test-artifact"
