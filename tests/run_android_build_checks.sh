@@ -12,6 +12,16 @@ case "$1" in
 esac
 build_mode=$1
 args=(--console=plain)
+# A versioned APK is only built by the isolated CI debug acceptance path.
+if [[ -n "${CI_FIELD_VERSION:-}" ]]; then
+    [[ "$1" == debug && "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true && $# -eq 1 &&
+       "$CI_FIELD_VERSION" == "${GITHUB_RUN_NUMBER:-}" &&
+       "$CI_FIELD_VERSION" =~ ^[1-9][0-9]{0,9}$ ]] ||
+        { echo 'BLOCKED: invalid field preview version context' >&2; exit 2; }
+    (( 10#$CI_FIELD_VERSION >= 2 && 10#$CI_FIELD_VERSION <= 2100000000 )) ||
+        { echo 'BLOCKED: field preview version out of range' >&2; exit 2; }
+    args+=("-PfieldPreviewVersion=$CI_FIELD_VERSION")
+fi
 cc_mode=false
 reuse_mode=false
 # Experimental options are strictly opt-in on manual isolated CI only.

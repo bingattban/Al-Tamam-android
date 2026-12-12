@@ -94,6 +94,7 @@ jobs:
       - name: Build one verified acceptance pair without emulator contention
         env:
           CI_BATCH_DEPENDENCIES: ${{ inputs.separate_dependency_reports != true }}
+          CI_FIELD_VERSION: ${{ inputs.full_benchmark != true && github.run_number || '' }}
           CI_GRADLE_PROFILE: ${{ inputs.balanced_workers == true && 'balanced' || inputs.gradle_profile || 'auto' }}
           CI_GRADLE_CONFIGURATION_CACHE: ${{ inputs.strict_configuration_cache == true }}
           CI_GRADLE_OFFLINE_AFTER_REPORTS: ${{ inputs.offline_after_reports == true }}
