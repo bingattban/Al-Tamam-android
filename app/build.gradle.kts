@@ -41,6 +41,16 @@ val sqlcipherProbe = providers.gradleProperty("sqlcipherProbe").orNull == "true"
 // Only opt-in acceptance builds use a different Android sandbox/UID.
 val acceptanceSandbox = sqlcipherProbe || providers.gradleProperty("acceptanceSandbox").orNull == "true"
 val cloudPilot = providers.gradleProperty("cloudPilot").orNull == "true"
+// Only the isolated local acceptance APK may receive the CI preview number.
+val fieldVersion = providers.gradleProperty("fieldPreviewVersion").orNull?.let { value ->
+    require(acceptanceSandbox && !sqlcipherProbe && !cloudPilot && !officialSigning && !keystorePropsFile.exists()) {
+        "Field preview version requires an isolated local acceptance workspace"
+    }
+    require(Regex("[1-9][0-9]{0,9}").matches(value)) { "Invalid field preview version" }
+    val number = value.toLong()
+    require(number in 2..2100000000L) { "Field preview version out of range" }
+    number.toInt()
+}
 if (cloudPilot) {
     require(acceptanceSandbox && !sqlcipherProbe && !officialSigning && !keystorePropsFile.exists()) {
         "Cloud pilot requires an isolated unsigned debug acceptance workspace"
@@ -176,6 +186,18 @@ android {
             force("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.3.21")
             force("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.3.21")
     
+        }
+    }
+}
+
+// Leave normal, Release, probe and Cloud Pilot version metadata unchanged.
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        fieldVersion?.let { number ->
+            variant.outputs.forEach { output ->
+                output.versionCode.set(number)
+                output.versionName.set("1.0-field.$number")
+            }
         }
     }
 }
