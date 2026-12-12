@@ -13,6 +13,7 @@ import re
 import ssl
 import sys
 import time
+from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -121,6 +122,29 @@ def validate_inputs(fixture, project_ref, email, password):
     require(type(password) is str and 0 < len(password) <= 1024 and '\x00' not in password)
 
 
+def revoked_reads(fixture, host, token, *, fetch, verifier, issuer, session_id):
+    """Require empty RLS results for a still-verifiable revoked access token.
+
+    A generic HTTP error, expired token or transport failure is not positive
+    evidence that the database rejected an otherwise valid session context.
+    """
+    claims = verifier(token, issuer)
+    require(claims['sub'] == fixture['user_id'] and claims['session_id'] == session_id)
+    org = fixture['organization_id']
+    requests = (
+        ('at_memberships', 'organization_id,user_id,role,active',
+         {'organization_id': org, 'user_id': fixture['user_id']}),
+        ('at_employees', 'organization_id,id',
+         {'organization_id': org, 'id': fixture['allowed_employee_id']}),
+    )
+    for table, columns, filters in requests:
+        path = '/rest/v1/' + table + '?' + urlencode({
+            'select': columns, **{k: 'eq.' + v for k, v in filters.items()}, 'limit': '2',
+        })
+        require(fetch(host, path, key=fixture['publishable_key'], token=token) == [])
+    require(verifier(token, issuer) == claims)
+
+
 def verify(fixture, project_ref, email, password, *, send=post, fetch=get_json,
            read_review=review_reads, verifier_factory=RotatingJwtVerifier,
            source_factory=HttpsJwksSource):
@@ -160,6 +184,10 @@ def verify(fixture, project_ref, email, password, *, send=post, fetch=get_json,
                 and body.get('code') in ('refresh_token_not_found', 'refresh_token_already_used',
                                          'session_not_found', 'session_expired'))
         require('access_token' not in body and 'refresh_token' not in body)
+        # Both previously accepted access tokens must now lose database visibility.
+        for revoked in (access, new_access):
+            revoked_reads(fixture, host, revoked, fetch=fetch, verifier=verifier,
+                          issuer=issuer, session_id=session_id)
     finally:
         if active is not None and not logout_attempted:
             # Only a verified session may be cleaned up. No second logout attempt.
@@ -185,7 +213,7 @@ def main(argv=None):
     except (Exception, KeyboardInterrupt):
         print('PILOT_AUTH_SESSION_REJECTED; REVIEW_TEST_SESSION_CLEANUP')
         return 1
-    print('PILOT_AUTH_SESSION_MATCH; ANDROID_WRITES_AND_DEPLOYMENT_NOT_VERIFIED')
+    print('PILOT_AUTH_SESSION_MATCH; REVOKED_ACCESS_READS_DENIED; ANDROID_WRITES_AND_DEPLOYMENT_NOT_VERIFIED')
     return 0
 
 
