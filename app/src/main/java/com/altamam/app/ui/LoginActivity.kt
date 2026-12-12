@@ -29,12 +29,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.altamam.app.AlTamamApp
+import com.altamam.app.util.FieldDiagnostics
+import androidx.activity.result.contract.ActivityResultContracts
 import com.altamam.app.R
 import androidx.activity.OnBackPressedCallback
 import com.altamam.app.ui.state.LoginUiState
 import com.altamam.app.ui.compose.*
 
 class LoginActivity : AppCompatActivity() {
+    private val fieldLogExport = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null && FieldDiagnostics.enabled(this)) FieldDiagnostics.export(this, uri)
+    }
     private val coordinator get() = AlTamamApp.instance.loginCoordinator
     private var resumed by mutableStateOf(false)
     private var username by mutableStateOf("")
@@ -193,6 +198,14 @@ class LoginActivity : AppCompatActivity() {
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("تهيئة حساب الاختبار المحلي") }
+                    }
+                }
+                if (FieldDiagnostics.enabled(this@LoginActivity)) {
+                    TamamCard {
+                        TamamSectionHeader("النسخة الميدانية التجريبية", iconRes = R.drawable.ic_tamam_shield)
+                        Text("سجل تشخيص التشغيل الفعلي دون كلمات المرور أو بيانات الأفراد.")
+                        OutlinedButton(onClick = { fieldLogExport.launch("Al-Tamam-field-log.txt") },
+                            enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("تصدير سجل التشغيل") }
                     }
                 }
                 TamamCard {

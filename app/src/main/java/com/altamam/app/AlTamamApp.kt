@@ -11,6 +11,7 @@ import com.altamam.app.ui.state.TabStateStore
 import com.altamam.app.ui.state.LoginCoordinator
 import com.altamam.app.util.AppExecutors
 import com.altamam.app.util.AppDiagnostics
+import com.altamam.app.util.FieldDiagnostics
 import com.altamam.app.util.AppDiagnostics.Event
 import com.altamam.app.util.GuardedFileTransfer
 import com.altamam.app.util.RolloverScheduler
@@ -53,8 +54,10 @@ class AlTamamApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        FieldDiagnostics.initialize(this)
         AppDiagnostics.configure(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) { failed, message ->
             if (failed) Log.e(AppDiagnostics.TAG, message) else Log.i(AppDiagnostics.TAG, message)
+            FieldDiagnostics.record(failed, message)
         }
         AppDiagnostics.event(Event.APP_START)
         try {

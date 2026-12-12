@@ -36,11 +36,16 @@ import com.altamam.app.model.UserRole
 import com.altamam.app.ui.compose.*
 import com.altamam.app.util.FontHelper
 import com.altamam.app.util.UiHelper
+import com.altamam.app.util.FieldDiagnostics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 
 class SettingsFragment : Fragment() {
+    private val fieldLogExport = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val ctx = context
+        if (uri != null && ctx != null && FieldDiagnostics.enabled(ctx)) FieldDiagnostics.export(ctx, uri)
+    }
     private val model: SettingsViewModel by lazy { ViewModelProvider(this)[SettingsViewModel::class.java] }
     private fun ownerNow() = AlTamamApp.instance.sessionManager.currentUser?.let { it.sessionOwnerId to it.authVersion }
     private var toneRequest: SettingsRequest? = null
@@ -95,6 +100,14 @@ class SettingsFragment : Fragment() {
         val (theme, timeout, duration, lead, sound) = state.draft
         TamamPage {
             TamamHeading("الإعدادات", "إدارة الحساب والمظهر وتفضيلات التطبيق")
+            if (FieldDiagnostics.enabled(ctx)) {
+                TamamCard {
+                    TamamSectionHeader("النسخة الميدانية التجريبية", iconRes = R.drawable.ic_tamam_shield)
+                    Text("تصدير أحداث التشغيل الفعلية وبصمة APK دون محتوى بيانات المستخدمين.")
+                    OutlinedButton(onClick = { fieldLogExport.launch("Al-Tamam-field-log.txt") },
+                        modifier = Modifier.fillMaxWidth()) { Text("تصدير سجل التشغيل") }
+                }
+            }
             TamamCard {
                 TamamSectionHeader("الحساب الحالي", iconRes = R.drawable.ic_tamam_person)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
