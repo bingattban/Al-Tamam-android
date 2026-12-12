@@ -134,7 +134,7 @@ for test in tests/verify_*.kt; do
 done
 # Reuse the complete foundation rather than compiling a partial set of its dependencies.
 kotlinc -classpath "$TMP_DIR/foundation.jar" -Xfriend-paths="$TMP_DIR/foundation.jar" tests/kotlin_d_stubs/*.kt \
-  "$D/util/ExcelHelper.kt" "$D/util/GuardedFileTransfer.kt" "$D"/ui/state/{TabStateStore,DailySelectionPolicy,MonthlyScrollPolicy}.kt \
+  "$D/util/ExcelHelper.kt" "$D/util/GuardedFileTransfer.kt" "$D/util/FieldRuntimeJournal.kt" "$D"/ui/state/{TabStateStore,DailySelectionPolicy,MonthlyScrollPolicy}.kt \
   "${host_sources[@]}" -include-runtime -d "$TMP_DIR/host.jar"
 for test in "${host_sources[@]}"; do
     name=$(basename "$test" .kt)
