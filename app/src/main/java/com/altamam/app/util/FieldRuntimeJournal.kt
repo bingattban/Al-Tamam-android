@@ -29,9 +29,18 @@ internal class FieldRuntimeJournal(private val directory: File, private val maxB
         for (file in listOf(previous, current)) {
             if (!file.isFile || file.length() !in 1L..maxBytes.toLong()) continue
             // Read no more than the bound even if the file changed unexpectedly.
-            val data = file.inputStream().use { it.readNBytes(maxBytes + 1) }
-            if (data.size > maxBytes) continue
-            val text = data.toString(Charsets.UTF_8)
+            val buffer = ByteArray(maxBytes + 1)
+            val count = file.inputStream().use { input ->
+                var offset = 0
+                while (offset < buffer.size) {
+                    val n = input.read(buffer, offset, buffer.size - offset)
+                    if (n <= 0) break
+                    offset += n
+                }
+                offset
+            }
+            if (count > maxBytes) continue
+            val text = String(buffer, 0, count, Charsets.UTF_8)
             // Drop incomplete trailing records after abrupt process death.
             text.substringBeforeLast('\n', "").lineSequence()
                 .filter { line.matches(it) }.forEach { append(it).append('\n') }
