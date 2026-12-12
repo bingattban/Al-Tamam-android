@@ -29,7 +29,8 @@ class AuthSessionReviewTests(unittest.TestCase):
         self.verifier = Mock(return_value=self.claims)
         self.vfactory = Mock(return_value=self.verifier)
         self.source = Mock()
-        self.fetch = Mock(return_value=self.account)
+        self.fetch = Mock(side_effect=lambda host, path, **kwargs:
+                          self.account if path == '/auth/v1/user' else [])
         self.read = Mock()
         self.send = Mock()
 
@@ -55,6 +56,14 @@ class AuthSessionReviewTests(unittest.TestCase):
         self.assertEqual(calls[2].kwargs['token'], 'abc.def.two')
         self.assertEqual(calls[3].kwargs['fields'], {'refresh_token': 'refresh-two'})
         self.assertEqual(self.read.call_count, 2)
+        reads = [c for c in self.fetch.call_args_list if c.args[1].startswith('/rest/v1/')]
+        self.assertEqual(len(reads), 4)
+        self.assertEqual([c.kwargs['token'] for c in reads], ['abc.def.one']*2 + ['abc.def.two']*2)
+        self.assertEqual([c.args[1].split('?')[0] for c in reads],
+                         ['/rest/v1/at_memberships', '/rest/v1/at_employees']*2)
+        self.assertTrue(all('limit=2' in c.args[1] for c in reads))
+        self.assertTrue(all('organization_id=eq.' + self.fixture['organization_id'] in c.args[1]
+                            for c in reads))
 
     def test_all_three_roles(self):
         for role in ('admin', 'super_admin'):
@@ -105,6 +114,33 @@ class AuthSessionReviewTests(unittest.TestCase):
         for reply in (self.token('three'), (400, {'code': 'unexpected'})):
             with self.subTest(reply=reply), self.assertRaises(Exception):
                 self.verify([*self.replies()[:3], reply])
+
+    def test_revoked_access_leak_fails_for_each_token_and_table(self):
+        for index in range(4):
+            with self.subTest(index=index):
+                self.send.reset_mock()
+                denied = [[] for _ in range(4)]
+                denied[index] = [{'unexpected': 'row'}]
+                self.fetch.side_effect = [self.account, self.account, *denied]
+                with self.assertRaises(Exception):
+                    self.verify()
+                self.assertEqual(self.send.call_count, 4)
+
+    def test_revoked_access_malformed_response_or_network_failure_fails(self):
+        for reply in ({}, None, OSError('transport failure')):
+            with self.subTest(reply=reply):
+                self.send.reset_mock()
+                self.fetch.side_effect = [self.account, self.account, reply]
+                with self.assertRaises(Exception):
+                    self.verify()
+                self.assertEqual(self.send.call_count, 4)
+
+    def test_revoked_access_expiry_is_not_database_denial(self):
+        self.verifier.side_effect = [self.claims, self.claims, ValueError('expired')]
+        with self.assertRaises(Exception):
+            self.verify()
+        self.assertEqual(self.fetch.call_count, 2)
+        self.assertEqual(self.send.call_count, 4)
 
     def test_ineligible_fixture_rejected_before_network(self):
         self.fixture.update(membership_visible=False, allowed_employee_id=None)
