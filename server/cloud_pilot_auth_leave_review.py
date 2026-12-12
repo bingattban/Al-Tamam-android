@@ -10,7 +10,7 @@ import sys
 
 from cloud_pilot_auth_read_review import decode, get_json, verify as review_reads
 from cloud_pilot_auth_session_review import (
-    PASSWORD, REFRESH, LOGOUT, post, session, validate_inputs, identity,
+    PASSWORD, REFRESH, LOGOUT, post, session, validate_inputs, identity, revoked_reads,
 )
 from cloud_pilot_bootstrap import private_bytes
 from cloud_pilot_bound_gateway_rehearsal import PROJECT_REF
@@ -99,6 +99,9 @@ def verify(fixture, project_ref, email, password, *, confirm_leave, confirm_rest
         require(restored_sid != sid)
         identity(fetch(host, '/auth/v1/user', key=key, token=restored_access), fixture['user_id'], email)
         read_review(fixture, project_ref, restored_access)
+        # Restoring eligibility must not revive the explicitly logged-out session.
+        revoked_reads(fixture, host, access, fetch=fetch, verifier=verifier,
+                      issuer=issuer, session_id=sid)
     finally:
         cleanup()
 
@@ -123,7 +126,7 @@ def main(argv=None):
     except (Exception, KeyboardInterrupt):
         print('PILOT_LEAVE_HTTPS_REJECTED; REVIEW_SESSION_CLEANUP_AND_RESTORE_APPROVED_FIXTURE')
         return 1
-    print('PILOT_LEAVE_HTTPS_MATCH; POST_LEAVE_LOGIN_MATCH; OTHER_ROLES_AND_DATABASE_RESTORATION_NOT_INDEPENDENTLY_VERIFIED')
+    print('PILOT_LEAVE_HTTPS_MATCH; POST_LEAVE_LOGIN_MATCH; OLD_SESSION_READS_DENIED; OTHER_ROLES_AND_DATABASE_RESTORATION_NOT_INDEPENDENTLY_VERIFIED')
     return 0
 
 
