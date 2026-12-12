@@ -171,8 +171,10 @@ class AuthSessionReviewTests(unittest.TestCase):
             # Admin can see both employees before leave; fixture specifies one.
             self.send.reset_mock()
             self.read.reset_mock()
+            self.fetch.reset_mock()
             denial = (403, {'msg': leave.DENIAL})
-            self.verifier.side_effect = [self.claims, dict(self.claims, session_id=self.fixture['user_id'])]
+            self.verifier.side_effect = [self.claims, dict(self.claims, session_id=self.fixture['user_id']),
+                                         self.claims, self.claims]
             self.leave_verify([self.token('one'), denial, denial, (204, None), self.token('three'), (204, None)])
             self.assertEqual([c.args[1] for c in self.send.call_args_list],
                              [self.r.PASSWORD, self.r.REFRESH, self.r.PASSWORD, self.r.LOGOUT,
@@ -184,6 +186,46 @@ class AuthSessionReviewTests(unittest.TestCase):
                              {leave.CANDIDATES['PILOT-ALLOW'], leave.CANDIDATES['PILOT-DENY'],
                               leave.SUPERVISOR_EMPLOYEE})
             self.assertEqual(self.send.call_args_list[-1].kwargs['token'], 'abc.def.three')
+            reads = [c for c in self.fetch.call_args_list if c.args[1].startswith('/rest/v1/')]
+            self.assertEqual([c.args[1].split('?')[0] for c in reads],
+                             ['/rest/v1/at_memberships', '/rest/v1/at_employees'])
+            self.assertTrue(all(c.kwargs['token'] == 'abc.def.one' for c in reads))
+
+    def test_leave_restoration_rejects_old_session_visibility(self):
+        import cloud_pilot_auth_leave_review as leave
+        denial = (403, {'msg': leave.DENIAL})
+        for rows in ([{'unexpected': 'membership'}], [], OSError('transport failure')):
+            with self.subTest(rows=rows):
+                self.send.reset_mock()
+                self.fetch.reset_mock()
+                self.verifier.side_effect = [
+                    self.claims, dict(self.claims, session_id=self.fixture['user_id']),
+                    self.claims, self.claims,
+                ]
+                # An empty membership followed by a visible employee also fails.
+                self.fetch.side_effect = [self.account, self.account, rows,
+                                          [{'unexpected': 'employee'}]]
+                with self.assertRaises(Exception):
+                    self.leave_verify([self.token('one'), denial, denial, (204, None),
+                                       self.token('three'), (204, None)])
+                self.assertEqual([c.args[1] for c in self.send.call_args_list],
+                                 [self.r.PASSWORD, self.r.REFRESH, self.r.PASSWORD,
+                                  self.r.LOGOUT, self.r.PASSWORD, self.r.LOGOUT])
+                self.assertEqual(self.send.call_args_list[-1].kwargs['token'], 'abc.def.three')
+
+    def test_leave_restoration_expired_old_token_is_not_denial_evidence(self):
+        import cloud_pilot_auth_leave_review as leave
+        denial = (403, {'msg': leave.DENIAL})
+        self.verifier.side_effect = [
+            self.claims, dict(self.claims, session_id=self.fixture['user_id']),
+            ValueError('expired'),
+        ]
+        with self.assertRaises(Exception):
+            self.leave_verify([self.token('one'), denial, denial, (204, None),
+                               self.token('three'), (204, None)])
+        self.assertEqual(self.fetch.call_count, 2)
+        self.assertEqual(self.send.call_args_list[-1].kwargs['token'], 'abc.def.three')
+        self.assertEqual(self.send.call_count, 6)
 
     def test_leave_https_generic_error_not_success(self):
         with self.assertRaises(Exception):
