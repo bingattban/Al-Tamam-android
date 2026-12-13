@@ -35,6 +35,7 @@ internal object RestartKeyChecks {
             check(!marker.exists() && !keys.containsAlias(alias))
             check(suffixes.none { File(folder,identity+it).exists() })
             MigrationApprovalKeyChecks.run(context,"prepare")
+            RestartAttendanceChecks.run(context, "prepare")
             factory.openBaseline(account,true).use {
                 check(it.persist(remote){true})
                 check(it.read(key)?.revision=="1")
@@ -53,6 +54,7 @@ internal object RestartKeyChecks {
                 val saved=checkNotNull(it.read(key))
                 check(saved.revision=="1" && saved.observation.content==content)
             }
+            RestartAttendanceChecks.run(context, "verify")
             MigrationApprovalKeyChecks.run(context,"verify")
             // Remove only synthetic test state created by the prepare invocation.
             keys.deleteEntry(alias)
