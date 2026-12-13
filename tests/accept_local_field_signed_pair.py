@@ -60,6 +60,22 @@ def verify_pair(directory, tools, version, pin, hashes):
     return app, test
 
 
+def verify_manifest(directory, source, version, pin, hashes):
+    if not 2 <= version <= 2100000000:
+        raise ValueError("invalid field version")
+    path = file_at(directory, "LOCAL_SIGNED_PAIR.json")
+    with path.open("rb") as stream:
+        raw = stream.read(8193)
+    if len(raw) > 8192:
+        raise ValueError("oversized pair manifest")
+    expected = {"schema": 1, "source_commit": source, "version_code": version,
+                "certificate_sha256": pin, "app_sha256": hashes[0], "test_sha256": hashes[1],
+                "scope": "local_signed_unaccepted"}
+    # Match the exact canonical producer format (also excludes duplicate keys).
+    if raw != (json.dumps(expected, sort_keys=True, indent=2) + "\n").encode("utf-8"):
+        raise ValueError("pair source/identity manifest mismatch")
+
+
 def verify_source(source):
     if (not re.fullmatch(r"[0-9a-f]{40}", source)
             or run("git", "rev-parse", "HEAD").strip() != source
@@ -99,9 +115,12 @@ def accept_pair(directory, sdk, serial, source, version, pin, hashes, output):
 
     fresh()
     app, test = verify_pair(directory, tools, version, pin, hashes)
+    verify_manifest(directory, source, version, pin, hashes)
     output.mkdir(mode=0o700)
     for item in (app, test):
         shutil.copyfile(item, output / item.name)
+    shutil.copyfile(file_at(directory, "LOCAL_SIGNED_PAIR.json"), output / "LOCAL_SIGNED_PAIR.json")
+    verify_manifest(output, source, version, pin, hashes)
     app, test = verify_pair(output, tools, version, pin, hashes)
     fresh()
     start = epoch()
@@ -122,6 +141,7 @@ def accept_pair(directory, sdk, serial, source, version, pin, hashes, output):
     if official_day(epoch()) != official_day(start):
         raise ValueError("Yemen date changed")
     verify_pair(output, tools, version, pin, hashes)
+    verify_manifest(output, source, version, pin, hashes)
     verify_source(source)
     record = {"schema": 1, "source_commit": source, "version_code": version,
               "certificate_sha256": pin, "app_sha256": hashes[0], "test_sha256": hashes[1],
