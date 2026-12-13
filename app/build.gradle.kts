@@ -165,7 +165,6 @@ android {
     buildTypes {
         debug {
             if (acceptanceSandbox) applicationIdSuffix = ".acceptance"
-            if (fieldSigning) signingConfig = signingConfigs.getByName("fieldPreview")
         }
         release {
             if (hasValidSigningProps) {
@@ -174,6 +173,11 @@ android {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+    }
+
+    // Configure the optional signer separately from the protected application-ID block.
+    if (fieldSigning) {
+        buildTypes.getByName("debug").signingConfig = signingConfigs.getByName("fieldPreview")
     }
 
     // Separate the optional pilot resource from the application-ID isolation rule.
