@@ -2,7 +2,7 @@
 from pathlib import Path
 import unittest
 
-from run_field_signer_fixture import require_context
+from run_field_signer_fixture import require_context, source_pair
 from build_local_field_signed_pair import FIELD_NAMES, PRODUCTION_NAMES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +25,33 @@ class FieldSignerFixture(unittest.TestCase):
         for name in (*FIELD_NAMES, *PRODUCTION_NAMES, "ALTAMAM_FIELD_SIGNING", "ALTAMAM_FIELD_FIXTURE"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 require_context(dict(CONTEXT, **{name: "unexpected"}))
+
+    def test_exact_cross_source_parents_required(self):
+        old, head, candidate = "a" * 40, "b" * 40, "c" * 40
+        event = {"pull_request": {
+            "base": {"ref": "main", "sha": old,
+                     "repo": {"full_name": "bingattban/Al-Tamam-android"}},
+            "head": {"sha": head}}}
+        self.assertEqual(source_pair(event, [old, head], candidate), (old, candidate))
+        for parents, current in (([head, old], candidate), ([old], candidate),
+                                 ([old, head, candidate], candidate),
+                                 ([old, head], old), ([old, head], "bad")):
+            with self.subTest(parents=parents, current=current), self.assertRaises(ValueError):
+                source_pair(event, parents, current)
+        event["pull_request"]["base"]["ref"] = "other"
+        with self.assertRaises(ValueError):
+            source_pair(event, [old, head], candidate)
+
+    def test_base_build_is_separate_and_verified_before_candidate(self):
+        workflow = (ROOT / ".github/workflows/field-signer-fixture.yml").read_text()
+        runner = (ROOT / "tests/run_field_signer_fixture.py").read_text()
+        self.assertIn("fetch-depth: 2", workflow)
+        self.assertIn('run("git", "worktree", "add", "--detach", str(old_root), old_source)', runner)
+        self.assertIn('run("python3", "tests/check_build_integrity.py", "wrapper", root=old_root)', runner)
+        self.assertLess(runner.index("old, old_hash = build(env, tools, 2, pin, root=old_root)"),
+                        runner.index("new, new_hash = build(env, tools, 3, pin)"))
+        self.assertIn('run("git", "worktree", "remove", "--force", str(old_root))', runner)
+        self.assertIn("PASS: cross-source APK upgrade", runner)
 
     def test_fixture_no_secrets_or_publish_and_protected_debug(self):
         workflow = (ROOT / ".github/workflows/field-signer-fixture.yml").read_text()
