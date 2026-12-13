@@ -74,6 +74,9 @@ val fieldSigningValues = if (fieldSigning) fieldSigningNames.mapValues { (_, nam
     providers.environmentVariable(name).orNull
 } else emptyMap()
 if (fieldSigning) {
+    require(listOf("CI", "GITHUB_ACTIONS", "KEYSTORE_BASE64").none {
+        !providers.environmentVariable(it).orNull.isNullOrBlank()
+    }) { "Field signing is restricted to a local rehearsal without production secrets" }
     require(fieldVersion != null && acceptanceSandbox && !sqlcipherProbe && !cloudPilot &&
         !officialSigning && !keystorePropsFile.exists() &&
         !rootProject.file("keystore.properties").exists()) {
