@@ -50,7 +50,10 @@ class FieldSignerContract(unittest.TestCase):
     def test_gradle_isolation_and_no_ci_secret_injection(self):
         gradle = (ROOT / "app/build.gradle.kts").read_text()
         self.assertIn('create("fieldPreview")', gradle)
-        self.assertIn('if (fieldSigning) signingConfig = signingConfigs.getByName("fieldPreview")', gradle)
+        self.assertRegex(gradle, r'if \(fieldSigning\)\s*\{\s*buildTypes\.getByName\("debug"\)\.signingConfig = signingConfigs\.getByName\("fieldPreview"\)\s*\}')
+        self.assertRegex(gradle, r'debug\s*\{\s*if \(acceptanceSandbox\) applicationIdSuffix = "\.acceptance"\s*\}')
+        self.assertEqual(gradle.count("applicationIdSuffix"), 1)
+        self.assertEqual(gradle.count('signingConfigs.getByName("fieldPreview")'), 1)
         self.assertIn('if (fieldSigning) variant.enable = false', gradle)
         self.assertIn('require(fieldVersion != null && acceptanceSandbox && !sqlcipherProbe && !cloudPilot', gradle)
         self.assertIn('listOf("CI", "GITHUB_ACTIONS", "KEYSTORE_BASE64")', gradle)
