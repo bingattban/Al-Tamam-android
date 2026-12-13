@@ -1,6 +1,7 @@
 """Build a locally signed field rehearsal pair, never a published/accepted APK."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -9,6 +10,7 @@ import subprocess
 import sys
 
 from check_field_upgrade_preflight import inspect, signer
+from field_apk_delivery_identity import digest
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELD_NAMES = ("ALTAMAM_FIELD_KEYSTORE_FILE", "ALTAMAM_FIELD_STORE_PASSWORD",
@@ -103,9 +105,22 @@ def main():
         rows = [line for line in badging.splitlines() if line.startswith("package:")]
         if len(rows) != 1 or not re.match(r"package: name='com\.altamam\.app\.acceptance\.test'(?:\s|$)", rows[0]):
             raise ValueError("instrumentation APK identity mismatch")
+        if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != args.source:
+            raise ValueError("source changed during build")
+        if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"],
+                                   cwd=ROOT, text=True):
+            raise ValueError("source changed during build")
         out.mkdir(mode=0o700)
         shutil.copyfile(app, out / "app.apk")
         shutil.copyfile(test, out / "test.apk")
+        record = {"schema": 1, "source_commit": args.source, "version_code": version,
+                  "certificate_sha256": pin, "app_sha256": digest(app), "test_sha256": digest(test),
+                  "scope": "local_signed_unaccepted"}
+        if digest(out / "app.apk") != record["app_sha256"] or digest(out / "test.apk") != record["test_sha256"]:
+            raise ValueError("copied pair mismatch")
+        with (out / "LOCAL_SIGNED_PAIR.json").open("x", encoding="utf-8") as stream:
+            json.dump(record, stream, sort_keys=True, indent=2)
+            stream.write("\n")
         (out / "NOT_ACCEPTED.txt").write_text(
             "Local signed rehearsal only; no device acceptance, CI publication or upgrade approval.\n")
     except (OSError, ValueError, subprocess.SubprocessError):
