@@ -260,6 +260,11 @@ jobs:
           test -s Al-Tamam-V8-acceptance-debug.apk
           test "$(cat SOURCE_COMMIT.txt)" = "$GITHUB_SHA"
           cmp "$RUNNER_TEMP/altamam-build-input/app.apk" Al-Tamam-V8-acceptance-debug.apk
+      - name: Record verified field APK delivery identity
+        if: ${{ inputs.full_benchmark != true }}
+        run: |
+          python3 tests/field_apk_delivery_identity.py "$RUNNER_TEMP/altamam-test-artifact" \
+            --build-tools "$ANDROID_HOME/build-tools/36.0.0"
       - name: Record aggregate device timing and coverage
         run: python3 tests/ci_parallel_evidence.py summarize "$RUNNER_TEMP/altamam-build-input" "$RUNNER_TEMP/altamam-shard-results"
       - name: Publish test APK only after all gates succeed
