@@ -1,0 +1,86 @@
+"""Negative and orchestration checks for the isolated in-place upgrade."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from field_emulator_upgrade import check_probe, install, upgrade
+
+ROOT = Path(__file__).resolve().parents[1]
+CERT = "a" * 64
+
+
+class FieldEmulatorUpgrade(unittest.TestCase):
+    def test_requires_exact_instrumentation_success(self):
+        good = "PASS_RESTART: prepare\nINSTRUMENTATION_CODE: -1\n"
+        check_probe(good, "prepare")
+        for bad in ("", good.replace("-1", "0"), good + "FAIL: fixture\n",
+                    good + "INSTRUMENTATION_CODE: 0\n", good + "PASS_RESTART: prepare\n",
+                    good.replace("prepare", "verify"), good + "INSTRUMENTATION_ABORTED\n"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check_probe(bad, "prepare")
+
+    def test_install_requires_success_and_only_replace_flag(self):
+        with patch("field_emulator_upgrade.adb", return_value="Success\n") as call:
+            install(Path("new.apk"), replace=True)
+            call.assert_called_once_with("install", "-r", "new.apk", timeout=120)
+        with patch("field_emulator_upgrade.adb", return_value="Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]\n"):
+            with self.assertRaises(ValueError):
+                install(Path("new.apk"), replace=True)
+
+    def test_order_and_uid_failure_before_verification(self):
+        for final_uid in ("10100", "10101"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                old, old_test, new, new_test = [root / name for name in
+                                                ("old.apk", "old-test.apk", "new.apk", "new-test.apk")]
+                events = []
+                def fake_adb(*args, **kwargs):
+                    if args[:3] == ("shell", "pm", "list"):
+                        return ""
+                    if args[:3] == ("shell", "am", "instrument"):
+                        phase = args[-2]
+                        events.append(phase)
+                        return f"PASS_RESTART: {phase}\nINSTRUMENTATION_CODE: -1\n"
+                    if args[:3] == ("shell", "am", "force-stop"):
+                        events.append("stop")
+                        return ""
+                    raise AssertionError(args)
+                def fake_checked(*args, **kwargs):
+                    if "badging" in args:
+                        return "package: name='com.altamam.app.acceptance.test'\n"
+                    return ""
+                with patch("field_emulator_upgrade.require_emulator"), \
+                     patch("field_emulator_upgrade.digest", return_value="hash"), \
+                     patch("field_emulator_upgrade.inspect", side_effect=[(2, CERT), (3, CERT)]), \
+                     patch("field_emulator_upgrade.signer", return_value=CERT), \
+                     patch("field_emulator_upgrade.checked", side_effect=fake_checked), \
+                     patch("field_emulator_upgrade.adb", side_effect=fake_adb), \
+                     patch("field_emulator_upgrade.version", side_effect=[2, 3]), \
+                     patch("field_emulator_upgrade.uid", side_effect=["10100", final_uid]), \
+                     patch("field_emulator_upgrade.install",
+                           side_effect=lambda apk, replace=False: events.append((apk.name, replace))):
+                    if final_uid == "10100":
+                        upgrade(old, old_test, new, new_test, root, CERT, "hash", "hash", root)
+                    else:
+                        with self.assertRaises(ValueError):
+                            upgrade(old, old_test, new, new_test, root, CERT, "hash", "hash", root)
+                expected = [("old.apk", False), ("old-test.apk", False), "prepare", "stop",
+                            ("new.apk", True), ("new-test.apk", True)]
+                if final_uid == "10100":
+                    expected.append("verify")
+                self.assertEqual(events, expected)
+
+    def test_no_publish_or_destructive_device_command(self):
+        source = (ROOT / "tests/field_emulator_upgrade.py").read_text()
+        workflow = (ROOT / ".github/workflows/field-signer-fixture.yml").read_text()
+        for marker in ('"uninstall"', '"clear"', '"-d"'):
+            self.assertNotIn(marker, source)
+        self.assertIn('"ro.kernel.qemu"', source)
+        self.assertIn('key.unlink()', (ROOT / "tests/run_field_signer_fixture.py").read_text())
+        self.assertIn("tests/field_emulator_upgrade.py", workflow)
+        self.assertNotIn("upload-artifact", workflow)
+
+
+if __name__ == "__main__":
+    unittest.main()
