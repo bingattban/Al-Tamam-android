@@ -1,6 +1,7 @@
 
 import java.util.Properties
 import java.io.FileInputStream
+import java.io.File
 
 plugins {
     alias(libs.plugins.android.application)
@@ -84,7 +85,7 @@ if (fieldSigning) {
     require(fieldSigningValues.values.all { !it.isNullOrBlank() }) {
         "Field signing credentials are incomplete"
     }
-    val fieldFile = java.io.File(fieldSigningValues.getValue("storeFile")!!)
+    val fieldFile = File(fieldSigningValues.getValue("storeFile")!!)
     require(fieldFile.isAbsolute && fieldFile.isFile &&
         !fieldFile.canonicalFile.toPath().startsWith(rootProject.projectDir.canonicalFile.toPath())) {
         "Field keystore must be outside the source workspace"
@@ -123,7 +124,7 @@ android {
     signingConfigs {
         if (fieldSigning) {
             create("fieldPreview") {
-                storeFile = java.io.File(fieldSigningValues.getValue("storeFile")!!)
+                storeFile = File(fieldSigningValues.getValue("storeFile")!!)
                 storePassword = fieldSigningValues.getValue("storePassword")!!
                 keyAlias = fieldSigningValues.getValue("keyAlias")!!
                 keyPassword = fieldSigningValues.getValue("keyPassword")!!
