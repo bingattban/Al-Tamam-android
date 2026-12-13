@@ -57,6 +57,40 @@ if (cloudPilot) {
     }
 }
 
+// Field signing is a separate opt-in local rehearsal, never an official Release.
+val fieldSigningMode = providers.environmentVariable("ALTAMAM_FIELD_SIGNING").orNull
+require(fieldSigningMode == null || fieldSigningMode == "true" || fieldSigningMode == "false") {
+    "Invalid field signing mode"
+}
+val fieldSigning = fieldSigningMode == "true"
+val fieldSigningNames = mapOf(
+    "storeFile" to "ALTAMAM_FIELD_KEYSTORE_FILE",
+    "storePassword" to "ALTAMAM_FIELD_STORE_PASSWORD",
+    "keyAlias" to "ALTAMAM_FIELD_KEY_ALIAS",
+    "keyPassword" to "ALTAMAM_FIELD_KEY_PASSWORD"
+)
+val fieldSigningValues = if (fieldSigning) fieldSigningNames.mapValues { (_, name) ->
+    providers.environmentVariable(name).orNull
+} else emptyMap()
+if (fieldSigning) {
+    require(fieldVersion != null && acceptanceSandbox && !sqlcipherProbe && !cloudPilot &&
+        !officialSigning && !keystorePropsFile.exists() &&
+        !rootProject.file("keystore.properties").exists()) {
+        "Field signing requires an isolated versioned acceptance build"
+    }
+    require(signingNames.values.none { !providers.environmentVariable(it).orNull.isNullOrBlank() }) {
+        "Field signing cannot consume production credentials"
+    }
+    require(fieldSigningValues.values.all { !it.isNullOrBlank() }) {
+        "Field signing credentials are incomplete"
+    }
+    val fieldFile = java.io.File(fieldSigningValues.getValue("storeFile")!!)
+    require(fieldFile.isAbsolute && fieldFile.isFile &&
+        !fieldFile.canonicalFile.toPath().startsWith(rootProject.projectDir.canonicalFile.toPath())) {
+        "Field keystore must be outside the source workspace"
+    }
+}
+
 // Only the isolated pilot may consume build-time public connection settings.
 // Reject partial configuration, other hosts and non-publishable credentials.
 val pilotUrl = if (cloudPilot) providers.environmentVariable("ALTAMAM_PILOT_URL").orNull.orEmpty() else ""
@@ -87,6 +121,14 @@ android {
     }
         
     signingConfigs {
+        if (fieldSigning) {
+            create("fieldPreview") {
+                storeFile = java.io.File(fieldSigningValues.getValue("storeFile")!!)
+                storePassword = fieldSigningValues.getValue("storePassword")!!
+                keyAlias = fieldSigningValues.getValue("keyAlias")!!
+                keyPassword = fieldSigningValues.getValue("keyPassword")!!
+            }
+        }
         if (hasValidSigningProps) {
             create("release") {
                 storeFile = rootProject.file(signingValues.getValue("storeFile")!!)
@@ -119,6 +161,7 @@ android {
     buildTypes {
         debug {
             if (acceptanceSandbox) applicationIdSuffix = ".acceptance"
+            if (fieldSigning) signingConfig = signingConfigs.getByName("fieldPreview")
         }
         release {
             if (hasValidSigningProps) {
@@ -192,6 +235,9 @@ android {
 
 // Leave normal, Release, probe and Cloud Pilot version metadata unchanged.
 androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variant ->
+        if (fieldSigning) variant.enable = false
+    }
     onVariants(selector().withBuildType("debug")) { variant ->
         fieldVersion?.let { number ->
             variant.outputs.forEach { output ->
