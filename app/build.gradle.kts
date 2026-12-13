@@ -73,10 +73,30 @@ val fieldSigningNames = mapOf(
 val fieldSigningValues = if (fieldSigning) fieldSigningNames.mapValues { (_, name) ->
     providers.environmentVariable(name).orNull
 } else emptyMap()
+// Only the dedicated, secret-free PR fixture may exercise signing inside CI.
+val fieldFixtureMode = providers.environmentVariable("ALTAMAM_FIELD_FIXTURE").orNull
+require(fieldFixtureMode == null || fieldFixtureMode == "true") { "Invalid field fixture mode" }
+val fieldFixture = fieldFixtureMode == "true"
+require(!fieldFixture || fieldSigning) { "Fixture must explicitly opt into field signing" }
 if (fieldSigning) {
-    require(listOf("CI", "GITHUB_ACTIONS", "KEYSTORE_BASE64").none {
-        !providers.environmentVariable(it).orNull.isNullOrBlank()
-    }) { "Field signing is restricted to a local rehearsal without production secrets" }
+    if (fieldFixture) {
+        val fixtureRef = providers.environmentVariable("GITHUB_REF").orNull.orEmpty()
+        val fixtureRepo = providers.environmentVariable("GITHUB_REPOSITORY").orNull.orEmpty()
+        require(providers.environmentVariable("CI").orNull == "true" &&
+            providers.environmentVariable("GITHUB_ACTIONS").orNull == "true" &&
+            providers.environmentVariable("GITHUB_EVENT_NAME").orNull == "pull_request" &&
+            Regex("refs/pull/[1-9][0-9]*/merge").matches(fixtureRef) &&
+            fixtureRepo == "bingattban/Al-Tamam-android" &&
+            providers.environmentVariable("GITHUB_WORKFLOW_REF").orNull ==
+                "$fixtureRepo/.github/workflows/field-signer-fixture.yml@$fixtureRef" &&
+            providers.environmentVariable("KEYSTORE_BASE64").orNull.isNullOrBlank()) {
+            "Field signing fixture requires the dedicated secret-free PR workflow"
+        }
+    } else {
+        require(listOf("CI", "GITHUB_ACTIONS", "KEYSTORE_BASE64").none {
+            !providers.environmentVariable(it).orNull.isNullOrBlank()
+        }) { "Field signing is restricted to a local rehearsal without production secrets" }
+    }
     require(fieldVersion != null && acceptanceSandbox && !sqlcipherProbe && !cloudPilot &&
         !officialSigning && !keystorePropsFile.exists() &&
         !rootProject.file("keystore.properties").exists()) {
@@ -92,6 +112,16 @@ if (fieldSigning) {
     require(fieldFile.isAbsolute && fieldFile.isFile &&
         !fieldFile.canonicalFile.toPath().startsWith(rootProject.projectDir.canonicalFile.toPath())) {
         "Field keystore must be outside the source workspace"
+    }
+    if (fieldFixture) {
+        val temp = providers.environmentVariable("RUNNER_TEMP").orNull.orEmpty()
+        val fixtureDir = fieldFile.canonicalFile.parentFile
+        require(temp.isNotBlank() && fixtureDir.parentFile == File(temp).canonicalFile &&
+            Regex("altamam-field-fixture-[A-Za-z0-9_]+").matches(fixtureDir.name) &&
+            fieldFile.name == "field-fixture.p12" &&
+            fieldSigningValues.getValue("keyAlias") == "field-fixture") {
+            "Only the disposable runner fixture key is allowed"
+        }
     }
 }
 
