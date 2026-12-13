@@ -82,5 +82,28 @@ class FieldEmulatorUpgrade(unittest.TestCase):
         self.assertNotIn("upload-artifact", workflow)
 
 
+    def test_real_attendance_fixture_is_required_across_both_phases(self):
+        root = ROOT / "app/src/androidTest/java/com/altamam/app"
+        restart = (root / "RestartKeyChecks.kt").read_text()
+        fixture = (root / "RestartAttendanceChecks.kt").read_text()
+        for phase in ("prepare", "verify"):
+            self.assertEqual(restart.count(f'RestartAttendanceChecks.run(context, "{phase}")'), 1)
+        self.assertIn('check(context.packageName == "com.altamam.app.acceptance")', fixture)
+        self.assertIn('check(!file.exists() && !marker.exists())', fixture)
+        self.assertIn('repo.approveDailyStatus(ids, leave', fixture)
+        self.assertIn('shift.id, ids, preview.signature) == 6', fixture)
+        for table in ("employees", "employee_code_registry", "employee_history",
+                      "employee_membership_periods", "daily_attendance",
+                      "leave_permission_grants", "leave_permission_members", "audit_logs"):
+            self.assertIn('"' + table + '"', fixture)
+        self.assertIn('PRAGMA integrity_check', fixture)
+        self.assertIn('PRAGMA foreign_key_check', fixture)
+        self.assertEqual(fixture.count("check(snapshot(db) == expected)"), 2)
+        self.assertLess(fixture.index("SQLiteDatabase.OPEN_READONLY"),
+                        fixture.index("check(context.deleteDatabase(NAME))"))
+        self.assertGreater(fixture.index("check(context.deleteDatabase(NAME))"),
+                           fixture.rindex("check(snapshot(db) == expected)"))
+
+
 if __name__ == "__main__":
     unittest.main()
