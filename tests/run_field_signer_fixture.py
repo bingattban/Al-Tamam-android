@@ -4,11 +4,13 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import tempfile
 
 from build_local_field_signed_pair import FIELD_NAMES, PRODUCTION_NAMES
 from check_field_upgrade_preflight import compare, inspect, signer
+from field_emulator_upgrade import run_on_fresh_emulator
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -82,11 +84,22 @@ def main():
                        str(key), "-storepass:env", FIELD_NAMES[1], env=env)
             pin = hashlib.sha256(cert).hexdigest()
             old, old_hash = build(env, tools, 2, pin)
+            old_app = Path(tmp) / "old-app.apk"
+            old_test = Path(tmp) / "old-test.apk"
+            shutil.copyfile(ROOT / "app/build/outputs/apk/debug/app-debug.apk", old_app)
+            shutil.copyfile(ROOT / "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk", old_test)
             new, new_hash = build(env, tools, 3, pin)
             if compare(old, new, pin) != (2, 3) or old_hash == new_hash:
                 raise ValueError("fixture version continuity failed")
+            new_app = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
+            new_test = ROOT / "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+            key.unlink()
+            for name in (*FIELD_NAMES, "ALTAMAM_FIELD_SIGNING", "ALTAMAM_FIELD_FIXTURE"):
+                env.pop(name, None)
+            run_on_fresh_emulator(old_app, old_test, new_app, new_test, tools,
+                                  pin, old_hash, new_hash, Path(tmp))
         print("PASS: synthetic field signer continuity 2 -> 3; actual APK and test signatures verified")
-        print("NOT_ACCEPTED: disposable certificate; no device installation or data upgrade tested")
+        print("NOT_ACCEPTED: disposable certificate; not a field or production release")
         return 0
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         print("FAIL: synthetic field signing fixture; no accepted artifact")
