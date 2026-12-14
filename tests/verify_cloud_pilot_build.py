@@ -76,7 +76,7 @@ class CloudPilotBuild(unittest.TestCase):
     def test_overlay_replaces_local_startup_and_maintenance(self):
         root = ET.parse(ROOT / "app/src/cloudPilot/AndroidManifest.xml").getroot()
         self.assertEqual([node.get(ANDROID+"name") for node in root.findall("uses-permission")],
-                         ["android.permission.INTERNET"])
+                         ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"])
         app = root.find("application")
         self.assertEqual(app.get(ANDROID+"name"), "android.app.Application")
         self.assertEqual(app.get(ANDROID+"allowBackup"), "false")
@@ -91,6 +91,7 @@ class CloudPilotBuild(unittest.TestCase):
     def test_fixed_network_scope_and_memory_only_credentials(self):
         src = (ROOT / "app/src/cloudPilot/java/com/altamam/app/pilot/CloudPilotActivity.kt").read_text()
         self.assertIn('packageName != "com.altamam.app.acceptance"', src)
+        self.assertIn('checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE)', src)
         self.assertIn('const val PROJECT_REF = "mdsgceocupnlqawyfael"', src)
         self.assertIn('UUID.fromString("b6b6027f-2dcf-4d22-a148-3580042c2594")', src)
         self.assertIn('UUID.fromString("1d716dd8-65d1-4f1d-a1a3-c0d2e5fc1d19")', src)
