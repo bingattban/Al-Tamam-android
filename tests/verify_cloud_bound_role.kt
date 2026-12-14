@@ -37,8 +37,8 @@ fun main() {
         check(calls.size == 3)
         calls.clear()
     }
-    fun rejected(result: A.Result) {
-        check(result == A.Result.Rejected(A.Failure.MEMBERSHIP_REJECTED))
+    fun rejected(result: A.Result, reason: A.Failure = A.Failure.MEMBERSHIP_REJECTED) {
+        check(result == A.Result.Rejected(reason))
         check(adapter.confirmedUser() == null && adapter.confirmedSessionRemainingMs() == null)
     }
 
@@ -76,7 +76,7 @@ fun main() {
             val restricted = UUID.fromString("55555555-aaaa-bbbb-cccc-666666666666")
             val foreignEmployee = UUID.fromString("77777777-aaaa-bbbb-cccc-888888888888")
             rejected(adapter.verifyEmployeeScope(A.EmployeeScopeFixture(
-                org, employee, restricted, foreign, foreignEmployee, changed)))
+                org, employee, restricted, foreign, foreignEmployee, changed)), A.Failure.SCOPE_REJECTED)
             check(calls.size == 2)
         }
         reset(initial); active = false
