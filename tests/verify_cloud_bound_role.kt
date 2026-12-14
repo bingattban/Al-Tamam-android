@@ -71,6 +71,13 @@ fun main() {
             reset(initial); role = changed
             rejected(adapter.readDailyBoard(org, changed, java.time.LocalDate.of(2026, 12, 14)))
             check(calls.size == 2)
+
+            reset(initial); role = changed
+            val restricted = UUID.fromString("55555555-aaaa-bbbb-cccc-666666666666")
+            val foreignEmployee = UUID.fromString("77777777-aaaa-bbbb-cccc-888888888888")
+            rejected(adapter.verifyEmployeeScope(A.EmployeeScopeFixture(
+                org, employee, restricted, foreign, foreignEmployee, changed)))
+            check(calls.size == 2)
         }
         reset(initial); active = false
         rejected(adapter.revalidate())
