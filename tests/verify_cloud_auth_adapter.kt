@@ -48,6 +48,42 @@ fun main() {
     test("refresh cannot change identity") { reset(); check(login() is A.Result.Confirmed); handler = { _, _ -> reply(session(other)) }; failed(adapter.refresh(),A.Failure.INVALID_RESPONSE); check(calls == 3); failed(adapter.refresh(),A.Failure.NO_SESSION) }
     test("ambiguous refresh discards session without retry") { reset(); check(login() is A.Result.Confirmed); handler = { _, _ -> T.Result.Rejected(T.Failure.TIMEOUT) }; failed(adapter.refresh(),A.Failure.TRANSPORT); failed(adapter.refresh(),A.Failure.NO_SESSION); check(calls == 3) }
     test("single flight and clear invalidate late response") { reset(); handler = { req, body -> if(req.method == "POST") { check(adapter.refresh() == A.Result.Rejected(A.Failure.BUSY)); adapter.clear(); check(adapter.login("ahmed","abc123") == A.Result.Rejected(A.Failure.BUSY)) }; good(req, body) }; failed(login(),A.Failure.CANCELLED); check(calls == 1); handler = ::good; check(login() is A.Result.Confirmed) }
+    test("idle lifetime expires exactly at monotonic deadline without network") {
+        reset(); check(adapter.confirmedSessionRemainingMs() == null)
+        check(login() is A.Result.Confirmed)
+        check(adapter.confirmedSessionRemainingMs() == 60000L)
+        clock = 60999
+        check(adapter.confirmedSessionRemainingMs() == 1L)
+        clock = 61000
+        check(adapter.confirmedSessionRemainingMs() == null && adapter.confirmedUser() == null)
+        check(calls == 2)
+        failed(adapter.refresh(), A.Failure.NO_SESSION); check(calls == 2)
+    }
+    test("idle lifetime does not expose pending sessions and cannot renew through revalidation") {
+        reset()
+        handler = { req, body ->
+            check(adapter.confirmedSessionRemainingMs() == null)
+            good(req, body)
+        }
+        check(login() is A.Result.Confirmed)
+        clock = 5000
+        check(adapter.revalidate() is A.Result.Confirmed)
+        check(adapter.confirmedSessionRemainingMs() == 56000L)
+        clock = 4999
+        check(adapter.confirmedSessionRemainingMs() == null)
+        failed(adapter.refresh(), A.Failure.NO_SESSION)
+        check(calls == 3)
+    }
+    test("idle lifetime follows a verified refresh and is discarded on clear") {
+        reset(); check(login() is A.Result.Confirmed)
+        clock = 30000
+        check(adapter.refresh() is A.Result.Confirmed)
+        check(adapter.confirmedSessionRemainingMs() == 60000L)
+        clock = 61000
+        check(adapter.confirmedSessionRemainingMs() == 29000L)
+        adapter.clear()
+        check(adapter.confirmedSessionRemainingMs() == null && calls == 4)
+    }
     test("expired local identity is not exposed") { reset(); check(login() is A.Result.Confirmed); clock = 61000; check(adapter.confirmedUser() == null); adapter.clear(); failed(adapter.refresh(),A.Failure.NO_SESSION) }
     test("unexpected exception releases single flight and redacts") { reset(); handler = { _, _ -> error("secret") }; val r = login(); failed(r,A.Failure.INVALID_RESPONSE); check(!r.toString().contains("secret")); handler = ::good; check(login() is A.Result.Confirmed) }
     test("logout invalidates before network and uses local scope") {
