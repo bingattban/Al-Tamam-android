@@ -69,8 +69,10 @@ internal class CloudAuthAdapter(
         data class Rejected(val reason: Failure, val transport: CloudAuthTransport.Failure? = null, val status: Int? = null) : Result
     }
     private class Ticket(val previous: CloudSessionPreflight.Candidate?, val verifiedAt: Long?,
-                         val organizationId: UUID?) { var cancelled = false }
+                         val organizationId: UUID?,
+                         val role: CloudSessionPreflight.MembershipRole?) { var cancelled = false }
     private var activeOrganizationId: UUID? = null
+    private var activeRole: CloudSessionPreflight.MembershipRole? = null
     private var activeVerifiedAt: Long? = null
     private var active: CloudSessionPreflight.Candidate? = null
     private var pending: Ticket? = null
@@ -82,8 +84,8 @@ internal class CloudAuthAdapter(
         if (pending != null) return null
         baselineScopeMarker = null
         if (!preserveEdit) { editBinding = null; lastDailyBoard = null }
-        return Ticket(active, activeVerifiedAt, activeOrganizationId).also {
-            pending = it; active = null; activeVerifiedAt = null; activeOrganizationId = null
+        return Ticket(active, activeVerifiedAt, activeOrganizationId, activeRole).also {
+            pending = it; active = null; activeVerifiedAt = null; activeOrganizationId = null; activeRole = null
         }
     }
     @Synchronized private fun finish(ticket: Ticket, next: CloudSessionPreflight.Candidate?, result: Result,
@@ -94,8 +96,17 @@ internal class CloudAuthAdapter(
         if (next != null) {
             val now = elapsedMs()
             if (verifiedAt == null || now < verifiedAt || !next.usableAt(now)) return Result.Rejected(Failure.EXPIRED)
+            val role = when (result) {
+                is Result.MembershipObserved -> result.role
+                is Result.EmployeeScopeObserved -> result.role
+                is Result.RosterObserved -> result.role
+                is Result.DailyBoardObserved -> result.role
+                else -> null
+            }
+            if (organizationId != null && role == null) return Result.Rejected(Failure.MEMBERSHIP_REJECTED)
             activeVerifiedAt = now
             activeOrganizationId = organizationId
+            activeRole = role.takeIf { organizationId != null }
         }
         active = next
         lastDailyBoard = if (next != null) result as? Result.DailyBoardObserved else null
@@ -104,7 +115,7 @@ internal class CloudAuthAdapter(
     @Synchronized private fun cancelled(ticket: Ticket): Boolean = pending !== ticket || ticket.cancelled
 
     /** Immediately invalidate local state, including any in-flight reply. No remote revocation claim. */
-    @Synchronized fun clear() { baselineScopeMarker = null; editBinding = null; lastDailyBoard = null; active = null; activeVerifiedAt = null; activeOrganizationId = null; pending?.cancelled = true }
+    @Synchronized fun clear() { baselineScopeMarker = null; editBinding = null; lastDailyBoard = null; active = null; activeVerifiedAt = null; activeOrganizationId = null; activeRole = null; pending?.cancelled = true }
 
     /** Opaque flow; callers never receive the access token or client instance. */
     internal inner class BoundAttendanceEdit internal constructor() {
@@ -134,7 +145,7 @@ internal class CloudAuthAdapter(
     ): BoundAttendanceEdit? {
         if (open == null || pending != null || editBinding != null ||
             organization == UUID(0, 0) || employee == UUID(0, 0) ||
-            activeOrganizationId != organization || day.year !in 1..9999) return null
+            activeOrganizationId != organization || activeRole != role || day.year !in 1..9999) return null
         val old = active ?: return null
         val verified = activeVerifiedAt ?: return null
         val now = elapsedMs()
@@ -181,14 +192,14 @@ internal class CloudAuthAdapter(
         val verified = ticket.verifiedAt ?: return false
         val now = elapsedMs()
         return binding.flow === flow && !ticket.cancelled &&
-            ticket.previous === binding.candidate && ticket.organizationId == binding.organization &&
+            ticket.previous === binding.candidate && ticket.organizationId == binding.organization && ticket.role == binding.role &&
             now >= verified && binding.candidate.usableAt(now)
     }
 
     @Synchronized private fun reserveEdit(flow: BoundAttendanceEdit, status: UUID?): Pair<EditBinding, Ticket>? {
         val binding = editBinding ?: return null
         if (binding.flow !== flow || pending != null || active !== binding.candidate ||
-            activeOrganizationId != binding.organization ||
+            activeOrganizationId != binding.organization || activeRole != binding.role ||
             (status == null) != (binding.opened == null)) return null
         val ticket = begin(preserveEdit = true) ?: return null
         return binding to ticket
@@ -294,7 +305,7 @@ internal class CloudAuthAdapter(
             val reserved = synchronized(this) {
                 val old = active ?: return AttendanceReceiptClient.Result.NotSent
                 val verified = activeVerifiedAt ?: return AttendanceReceiptClient.Result.NotSent
-                if (pending != null || editBinding != null || activeOrganizationId != organization)
+                if (pending != null || editBinding != null || activeOrganizationId != organization || activeRole != role)
                     return AttendanceReceiptClient.Result.NotSent
                 val now = elapsedMs()
                 if (now < verified || !old.usableAt(now)) {
@@ -314,7 +325,7 @@ internal class CloudAuthAdapter(
             fun authLive(): Boolean = synchronized(this) {
                 val now = elapsedMs()
                 pending === ticket && !ticket.cancelled && ticket.previous === old &&
-                    ticket.organizationId == organization && now >= last && old.usableAt(now)
+                    ticket.organizationId == organization && ticket.role == role && now >= last && old.usableAt(now)
             }
             fun current(): Boolean = authLive() && recoveryLive()
             fun observe(req: CloudServerConfig.AuthRequest, check: (ByteArray) -> Boolean): Boolean {
@@ -391,7 +402,7 @@ internal class CloudAuthAdapter(
         val reserved = synchronized(this) {
             val old = active ?: return null
             val verified = activeVerifiedAt ?: return null
-            if (pending != null || editBinding != null || activeOrganizationId != organization ||
+            if (pending != null || editBinding != null || activeOrganizationId != organization || activeRole != role ||
                 old.userId != actor || editSessionId(old) != sessionId) return null
             val now = elapsedMs()
             if (now < verified || !old.usableAt(now)) { clear(); return null }
@@ -403,7 +414,7 @@ internal class CloudAuthAdapter(
         fun authLive(): Boolean = synchronized(this) {
             val now = elapsedMs()
             pending === ticket && !ticket.cancelled && ticket.previous === old &&
-                ticket.organizationId == organization && now >= last && old.usableAt(now)
+                ticket.organizationId == organization && ticket.role == role && now >= last && old.usableAt(now)
         }
         fun current() = authLive() && recoveryLive()
         fun observe(req: CloudServerConfig.AuthRequest, check: (ByteArray) -> Boolean): Boolean {
@@ -451,7 +462,7 @@ internal class CloudAuthAdapter(
                     synchronized(this) {
                         val now = elapsedMs()
                         baselineScopeMarker === marker && pending == null &&
-                            activeOrganizationId == organization && now >= last &&
+                            activeOrganizationId == organization && activeRole == role && now >= last &&
                             active?.let { it.userId == actor && it.usableAt(now) } == true
                     }
                 }
@@ -480,7 +491,7 @@ internal class CloudAuthAdapter(
         val now = elapsedMs()
         if (now < verified || !old.usableAt(now)) { clear(); return null }
         if (pending != null || editBinding != null || lastDailyBoard !== board ||
-            board.userId != old.userId || board.organizationId != activeOrganizationId ||
+            board.userId != old.userId || board.organizationId != activeOrganizationId || board.role != activeRole ||
             board.day != officialToday) return null
         val employee = board.employees.singleOrNull { it.id == employeeId } ?: return null
         val desired = board.statuses.singleOrNull { it.id == statusId && !it.archived } ?: return null
@@ -827,7 +838,8 @@ internal class CloudAuthAdapter(
                             } finally { membership.json.fill(0) }
                             val received = elapsedMs()
                             if (received < identityAt || !old.usableAt(received)) Result.Rejected(Failure.EXPIRED)
-                            else if (role == null) Result.Rejected(Failure.MEMBERSHIP_REJECTED)
+                            else if (role == null || (ticket.role != null && role != ticket.role))
+                                Result.Rejected(Failure.MEMBERSHIP_REJECTED)
                             else if (fixture != null) {
                                 val (observation, timestamp) = observeScope(ticket, old, fixture, role, received)
                                 verifiedAt = timestamp
@@ -949,7 +961,8 @@ internal class CloudAuthAdapter(
                                         val membershipAt = elapsedMs()
                                         if (membershipAt < received || !candidate.usableAt(membershipAt))
                                             Result.Rejected(Failure.EXPIRED)
-                                        else if (role == null) Result.Rejected(Failure.MEMBERSHIP_REJECTED)
+                                        else if (role == null || (route == CloudServerConfig.AuthRoute.REFRESH && role != ticket.role))
+                                            Result.Rejected(Failure.MEMBERSHIP_REJECTED)
                                         else {
                                             next = candidate; verifiedAt = membershipAt
                                             Result.MembershipObserved(organizationId, candidate.userId, role)
