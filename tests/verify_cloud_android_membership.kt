@@ -212,7 +212,7 @@ fun main() {
         check(calls == 3)
     }
     val rotatedSession = session.replace("abc.def.ghi", "jkl.mno.pqr").replace("refresh1", "refresh2")
-    test("bound refresh rotates token and re-observes current server role") {
+    test("bound refresh rotates token and re-observes the unchanged server role") {
         boundLogin()
         clock = 61000
         handler = { req, body ->
@@ -223,11 +223,11 @@ fun main() {
                 5 -> { check(req.url.endsWith("/auth/v1/user") && req.headers()["Authorization"] == "Bearer jkl.mno.pqr"); response(user) }
                 6 -> { check(req.url.contains("organization_id=eq.$org&user_id=eq.$userId") &&
                     req.headers()["Authorization"] == "Bearer jkl.mno.pqr")
-                    response(array(row("admin"))) }
+                    response(array()) }
                 else -> error("unexpected request")
             }
         }
-        check(a.refresh() == A.Result.MembershipObserved(org, userId, S.MembershipRole.ADMIN))
+        check(a.refresh() == A.Result.MembershipObserved(org, userId, S.MembershipRole.SUPERVISOR))
         check(a.confirmedUser() == userId && calls == 6)
         handler = { req, body ->
             if (req.method == "POST") {
@@ -237,6 +237,14 @@ fun main() {
         }
         check(a.refresh() == A.Result.MembershipObserved(org, userId, S.MembershipRole.SUPERVISOR))
         check(calls == 9)
+    }
+    test("bound refresh rejects changed role even after successful token rotation") {
+        boundLogin()
+        handler = { req, _ -> response(if (req.method == "POST") rotatedSession
+            else if (req.url.endsWith("/auth/v1/user")) user else array(row("admin"))) }
+        reject(a.refresh(), A.Failure.MEMBERSHIP_REJECTED)
+        reject(a.refresh(), A.Failure.NO_SESSION)
+        check(calls == 6)
     }
     test("bound refresh fails closed for revoked or mismatched membership") {
         for (value in listOf("[]", array(row(active="false")), array(row(organization=other)), array(row(uid=other)), array(row()+","+row()))) {
@@ -280,12 +288,19 @@ fun main() {
     }
     test("bound revalidation uses fresh membership rather than identity alone") {
         boundLogin()
-        handler = { req, _ -> response(if (req.url.endsWith("/auth/v1/user")) user else array(row("admin"))) }
-        check(a.revalidate() == A.Result.MembershipObserved(org, userId, S.MembershipRole.ADMIN))
+        handler = { req, _ -> response(if (req.url.endsWith("/auth/v1/user")) user else array()) }
+        check(a.revalidate() == A.Result.MembershipObserved(org, userId, S.MembershipRole.SUPERVISOR))
         check(calls == 5)
         handler = { req, _ -> response(if (req.url.endsWith("/auth/v1/user")) user else "[]") }
         reject(a.revalidate(), A.Failure.MEMBERSHIP_REJECTED)
         check(calls == 7)
+    }
+    test("bound revalidation rejects changed role before publishing identity") {
+        boundLogin()
+        handler = { req, _ -> response(if (req.url.endsWith("/auth/v1/user")) user else array(row("admin"))) }
+        reject(a.revalidate(), A.Failure.MEMBERSHIP_REJECTED)
+        reject(a.revalidate(), A.Failure.NO_SESSION)
+        check(calls == 5)
     }
     test("bound membership cannot switch organization without new sign-in") {
         boundLogin()

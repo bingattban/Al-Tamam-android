@@ -588,7 +588,9 @@ class CloudPilotActivity : Activity() {
                     is CloudAuthAdapter.Result.Rejected -> {
                         discard(current)
                         resetChecklist()
-                        status.text = "رفض الاتصال أو الجلسة: " + result.reason.name + "؛ تحقق من إلغاء الجلسة على السيرفر."
+                        status.text = if (result.reason == CloudAuthAdapter.Failure.MEMBERSHIP_REJECTED)
+                            "رُفضت العضوية أو تغيّر الدور على السيرفر؛ يلزم تسجيل الدخول من جديد. لم تُمنح صلاحيات جديدة تلقائيًا."
+                        else "رفض الاتصال أو الجلسة: " + result.reason.name + "؛ تحقق من إلغاء الجلسة على السيرفر."
                     }
                     is CloudAuthAdapter.Result.Confirmed -> {
                         discard(current)
