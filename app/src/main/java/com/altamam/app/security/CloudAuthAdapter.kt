@@ -580,6 +580,21 @@ internal class CloudAuthAdapter(
     }
 
     /** Cached identity for diagnostics only. Never use it to authorize a cloud operation. */
+    /** Remaining monotonic lifetime of an idle confirmed session only.
+     * No token, identity, network access, renewal or authorization is exposed.
+     * During a single-flight operation the caller must keep its UI unavailable. */
+    @Synchronized fun confirmedSessionRemainingMs(): Long? {
+        if (pending != null) return null
+        val candidate = active ?: return null
+        val verified = activeVerifiedAt ?: run { clear(); return null }
+        val now = elapsedMs()
+        if (now < verified || !candidate.usableAt(now)) {
+            clear()
+            return null
+        }
+        return candidate.expiresAtElapsedMs - now
+    }
+
     @Synchronized fun confirmedUser(): UUID? {
         val now = elapsedMs()
         val verified = activeVerifiedAt ?: return null

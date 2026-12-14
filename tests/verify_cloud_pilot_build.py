@@ -199,6 +199,36 @@ class CloudPilotBuild(unittest.TestCase):
         self.assertNotIn("android.permission.ACCESS_NETWORK_STATE",
                          (ROOT / "app/src/main/AndroidManifest.xml").read_text())
 
+    def test_expired_session_clears_pilot_and_blocks_operations(self):
+        src = (ROOT / "app/src/cloudPilot/java/com/altamam/app/pilot/CloudPilotActivity.kt").read_text()
+        expiry = src.split("private fun expireSession()", 1)[1].split("private fun ensureSessionCurrent()", 1)[0]
+        for marker in ("cancelSessionExpiry()", "generation++", "adapter?.clear()", "adapter = null",
+                       "expectedRole = null", "password.text.clear()", "resetChecklist()", "updateButtons()"):
+            self.assertIn(marker, expiry)
+        current = src.split("private fun ensureSessionCurrent()", 1)[1].split("private fun scheduleSessionExpiry()", 1)[0]
+        self.assertIn("current.confirmedSessionRemainingMs() == null", current)
+        self.assertIn("expireSession()", current)
+        timer = src.split("private fun scheduleSessionExpiry()", 1)[1].split("private fun canOperate", 1)[0]
+        self.assertIn("if (!foreground || busy || !networkReady) return", timer)
+        self.assertIn("current.confirmedSessionRemainingMs()", timer)
+        self.assertIn("sessionHandler.postDelayed(sessionExpiryCheck, minOf(remaining, 1_000L))", timer)
+        self.assertIn("sessionHandler.removeCallbacks(sessionExpiryCheck)", src)
+        for start, end in (("private fun invalidateNetworkSession()", "private fun applyNetwork"),
+                           ("override fun onStop()", "override fun onDestroy()"),
+                           ("override fun onDestroy()", "private fun cancelSessionExpiry()"),
+                           ("private fun discard(current:", "private companion object")):
+            self.assertIn("cancelSessionExpiry()", src.split(start, 1)[1].split(end, 1)[0])
+        operate = src.split("private fun operate(", 1)[1].split("private fun submit(", 1)[0]
+        self.assertLess(operate.index("!ensureSessionCurrent()"), operate.index("submit(current"))
+        render = src.split("private fun renderEditReview()", 1)[1].split("private fun updateButtons()", 1)[0]
+        self.assertLess(render.index("!ensureSessionCurrent()"), render.index("adapter?.reviewDailyEdit"))
+        submit = src.split("private fun submit(", 1)[1].split("private fun discard(", 1)[0]
+        self.assertLess(submit.index("cancelSessionExpiry()"), submit.index("worker.execute"))
+        self.assertLess(submit.index("!ensureSessionCurrent()"), submit.index("when (result)"))
+        self.assertIn("result != CloudAuthAdapter.Result.RemoteLogoutAccepted", submit)
+        self.assertIn("scheduleSessionExpiry()", submit)
+        self.assertIn("editSave.isEnabled = false", src)
+
     def test_daily_edit_review_has_no_live_write_activation(self):
         src = (ROOT / "app/src/cloudPilot/java/com/altamam/app/pilot/CloudPilotActivity.kt").read_text()
         self.assertIn("showEditReview(result)", src)
