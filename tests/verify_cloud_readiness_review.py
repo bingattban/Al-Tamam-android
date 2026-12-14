@@ -84,6 +84,17 @@ class CloudReadinessReviewTests(unittest.TestCase):
         path.write_bytes(source.read_bytes())
         self.assertFalse(readiness.local_isolation(self.root))
 
+    def test_connectivity_permission_only_allowed_in_exact_pilot_overlay(self):
+        path = self.root / readiness.PILOT_MANIFEST
+        original = path.read_text()
+        path.write_text(original.replace('    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n', ''))
+        self.assertFalse(readiness.local_isolation(self.root))
+        path.write_text(original)
+        variant = self.root / 'app/src/debug/AndroidManifest.xml'
+        variant.parent.mkdir(exist_ok=True)
+        variant.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/></manifest>')
+        self.assertFalse(readiness.local_isolation(self.root))
+
     def test_missing_or_malformed_manifest_blocks(self):
         path = self.root / 'app/src/main/AndroidManifest.xml'
         path.write_text('<bad')
