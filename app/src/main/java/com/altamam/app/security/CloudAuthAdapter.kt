@@ -838,8 +838,10 @@ internal class CloudAuthAdapter(
                             } finally { membership.json.fill(0) }
                             val received = elapsedMs()
                             if (received < identityAt || !old.usableAt(received)) Result.Rejected(Failure.EXPIRED)
-                            else if (role == null || (ticket.role != null && role != ticket.role))
-                                Result.Rejected(Failure.MEMBERSHIP_REJECTED)
+                            else if (role == null) Result.Rejected(Failure.MEMBERSHIP_REJECTED)
+                            else if (ticket.role != null && role != ticket.role)
+                                // Preserve the scope probe's established rejection contract.
+                                Result.Rejected(if (fixture != null) Failure.SCOPE_REJECTED else Failure.MEMBERSHIP_REJECTED)
                             else if (fixture != null) {
                                 val (observation, timestamp) = observeScope(ticket, old, fixture, role, received)
                                 verifiedAt = timestamp
