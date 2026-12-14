@@ -36,6 +36,7 @@ normal=app/build/outputs/apk/debug/app-debug.apk
 "$aapt" dump badging "$normal" > "$out/normal.txt"
 grep -F "package: name='com.altamam.app.acceptance'" "$out/normal.txt"
 if grep -Fq 'android.permission.INTERNET' "$out/normal.txt" ||
+   grep -Fq 'android.permission.ACCESS_NETWORK_STATE' "$out/normal.txt" ||
    grep -Fq 'CloudPilotActivity' "$out/normal.txt"; then
     echo 'Normal acceptance APK includes pilot network surface' >&2
     exit 1
@@ -50,6 +51,7 @@ bash gradlew "${args[@]}" -PacceptanceSandbox=true -PcloudPilot=true :app:lintDe
 "$aapt" dump badging "$normal" > "$out/pilot.txt"
 grep -F "package: name='com.altamam.app.acceptance'" "$out/pilot.txt"
 grep -F "uses-permission: name='android.permission.INTERNET'" "$out/pilot.txt"
+grep -F "uses-permission: name='android.permission.ACCESS_NETWORK_STATE'" "$out/pilot.txt"
 grep -F "launchable-activity: name='com.altamam.app.pilot.CloudPilotActivity'" "$out/pilot.txt"
 if grep -Fq "launchable-activity: name='com.altamam.app.ui.LoginActivity'" "$out/pilot.txt"; then
     echo 'Pilot unexpectedly exposes local sign-in' >&2
