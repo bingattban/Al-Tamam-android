@@ -228,7 +228,7 @@ class CloudPilotActivity : Activity() {
     /** The pilot never uses network availability as authentication. It is only
      * a prerequisite; every operation still requires its HTTPS response. */
     private fun validated(capabilities: NetworkCapabilities?): Boolean =
-        capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+        capabilities != null && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 
     private fun invalidateNetworkSession() {
@@ -242,6 +242,7 @@ class CloudPilotActivity : Activity() {
     }
 
     private fun applyNetwork(network: Network?, ready: Boolean) {
+        val wasReady = networkReady
         val next = network.takeIf { ready }
         if ((adapter != null || busy) && (next == null || next != observedNetwork)) {
             invalidateNetworkSession()
@@ -250,6 +251,8 @@ class CloudPilotActivity : Activity() {
         networkReady = next != null
         if (!networkReady && adapter == null && !busy) {
             status.text = "لا يوجد اتصال إنترنت متحقق منه؛ تسجيل الدخول غير متاح."
+        } else if (networkReady && !wasReady && adapter == null && !busy) {
+            status.text = "الاتصال متاح؛ سجّل الدخول للتحقق من الحساب والعضوية على السيرفر."
         }
         updateButtons()
     }
@@ -258,8 +261,8 @@ class CloudPilotActivity : Activity() {
         if (!foreground || networkCallback == null) return
         val manager = getSystemService(ConnectivityManager::class.java)
         try {
-            val active = manager.activeNetwork
-            applyNetwork(active, active != null && validated(manager.getNetworkCapabilities(active)))
+            val active = manager?.activeNetwork
+            applyNetwork(active, active != null && validated(manager?.getNetworkCapabilities(active)))
         } catch (_: Exception) {
             applyNetwork(null, false)
         }
@@ -288,11 +291,11 @@ class CloudPilotActivity : Activity() {
         }
         networkCallback = callback
         try {
-            manager.registerDefaultNetworkCallback(callback, Handler(mainLooper))
+            requireNotNull(manager).registerDefaultNetworkCallback(callback, Handler(mainLooper))
             inspectNetwork()
         } catch (_: Exception) {
             networkCallback = null
-            try { manager.unregisterNetworkCallback(callback) } catch (_: Exception) { }
+            try { manager?.unregisterNetworkCallback(callback) } catch (_: Exception) { }
             applyNetwork(null, false)
         }
     }
@@ -303,7 +306,7 @@ class CloudPilotActivity : Activity() {
         networkReady = false
         observedNetwork = null
         if (callback != null) {
-            try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(callback) }
+            try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
             catch (_: Exception) { }
         }
     }
