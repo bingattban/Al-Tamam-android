@@ -3,6 +3,10 @@ package com.altamam.app.pilot
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
@@ -35,6 +39,9 @@ class CloudPilotActivity : Activity() {
     private var generation = 0
     private var busy = false
     private var foreground = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var observedNetwork: Network? = null
+    private var networkReady = false
     private lateinit var keyInput: EditText
     private var embeddedKey = false
     private lateinit var username: EditText
@@ -113,7 +120,8 @@ class CloudPilotActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (packageName != "com.altamam.app.acceptance" ||
-            checkSelfPermission(Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED) {
+            checkSelfPermission(Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) {
             finish()
             return
         }
@@ -146,6 +154,7 @@ class CloudPilotActivity : Activity() {
         }
         label("اختبار اتصال التمام - Al-Tamamtest")
         label("للحسابات المصطنعة فقط. لا توجد مزامنة أو كتابة بيانات.")
+        label("يتطلب الدخول اتصال إنترنت متحققًا منه. انقطاع الاتصال أو تبدّل الشبكة يتطلب الدخول من جديد.")
         val bundled = getString(R.string.pilot_embedded_publishable_key)
         embeddedKey = bundled != "manual"
         if (embeddedKey && CloudServerConfig.validate(PROJECT_REF, bundled) == null) {
@@ -213,11 +222,102 @@ class CloudPilotActivity : Activity() {
     override fun onStart() {
         super.onStart()
         foreground = true
-        if (::login.isInitialized) updateButtons()
+        if (::login.isInitialized) startNetworkMonitor()
+    }
+
+    /** The pilot never uses network availability as authentication. It is only
+     * a prerequisite; every operation still requires its HTTPS response. */
+    private fun validated(capabilities: NetworkCapabilities?): Boolean =
+        capabilities != null && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+
+    private fun invalidateNetworkSession() {
+        generation++
+        adapter?.clear()
+        adapter = null
+        expectedRole = null
+        password.text.clear()
+        resetChecklist()
+        status.text = "تغيّر الاتصال أو انقطع الإنترنت؛ أزيلت الجلسة المحلية. يلزم تسجيل الدخول من جديد بعد عودة الاتصال. لا يعني ذلك إلغاء الجلسة على السيرفر."
+    }
+
+    private fun applyNetwork(network: Network?, ready: Boolean) {
+        val wasReady = networkReady
+        val next = network.takeIf { ready }
+        if ((adapter != null || busy) && (next == null || next != observedNetwork)) {
+            invalidateNetworkSession()
+        }
+        observedNetwork = next
+        networkReady = next != null
+        if (!networkReady && adapter == null && !busy) {
+            status.text = "لا يوجد اتصال إنترنت متحقق منه؛ تسجيل الدخول غير متاح."
+        } else if (networkReady && !wasReady && adapter == null && !busy) {
+            status.text = "الاتصال متاح؛ سجّل الدخول للتحقق من الحساب والعضوية على السيرفر."
+        }
+        updateButtons()
+    }
+
+    private fun inspectNetwork() {
+        if (!foreground || networkCallback == null) return
+        val manager = getSystemService(ConnectivityManager::class.java)
+        try {
+            val active = manager?.activeNetwork
+            applyNetwork(active, active != null && validated(manager?.getNetworkCapabilities(active)))
+        } catch (_: Exception) {
+            applyNetwork(null, false)
+        }
+    }
+
+    private fun startNetworkMonitor() {
+        networkReady = false
+        observedNetwork = null
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (foreground && networkCallback === this) {
+                    // A new default network invalidates the old session even before capabilities arrive.
+                    if (observedNetwork != null && network != observedNetwork) applyNetwork(null, false)
+                    inspectNetwork()
+                }
+            }
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (foreground && networkCallback === this) {
+                    if (network == observedNetwork && !validated(capabilities)) applyNetwork(null, false)
+                    inspectNetwork()
+                }
+            }
+            override fun onLost(network: Network) {
+                if (foreground && networkCallback === this) {
+                    if (network == observedNetwork) applyNetwork(null, false)
+                    // Wait for the new default network's availability/capabilities event.
+                }
+            }
+        }
+        networkCallback = callback
+        try {
+            requireNotNull(manager).registerDefaultNetworkCallback(callback, Handler(mainLooper))
+            inspectNetwork()
+        } catch (_: Exception) {
+            networkCallback = null
+            try { manager?.unregisterNetworkCallback(callback) } catch (_: Exception) { }
+            applyNetwork(null, false)
+        }
+    }
+
+    private fun stopNetworkMonitor() {
+        val callback = networkCallback
+        networkCallback = null
+        networkReady = false
+        observedNetwork = null
+        if (callback != null) {
+            try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+            catch (_: Exception) { }
+        }
     }
 
     override fun onStop() {
         foreground = false
+        stopNetworkMonitor()
         generation++
         adapter?.clear()
         adapter = null
@@ -285,8 +385,8 @@ class CloudPilotActivity : Activity() {
     }
 
     private fun updateButtons() {
-        login.isEnabled = foreground && !busy && adapter == null
-        val active = foreground && !busy && adapter != null
+        login.isEnabled = foreground && networkReady && !busy && adapter == null
+        val active = foreground && networkReady && !busy && adapter != null
         refresh.isEnabled = active && canOperate(Step.REFRESH)
         revalidate.isEnabled = active && canOperate(Step.REVALIDATE)
         logout.isEnabled = active && canOperate(Step.LOGOUT)
@@ -303,7 +403,8 @@ class CloudPilotActivity : Activity() {
     }
 
     private fun signIn() {
-        if (!foreground || busy || adapter != null) return
+        inspectNetwork()
+        if (!foreground || !networkReady || busy || adapter != null) return
         val name = username.text.toString().trim()
         val role = when (roleChoice.selectedItemPosition) {
             1 -> CloudSessionPreflight.MembershipRole.SUPER_ADMIN
@@ -333,7 +434,9 @@ class CloudPilotActivity : Activity() {
     }
 
     private fun operate(step: Step, action: (CloudAuthAdapter) -> CloudAuthAdapter.Result) {
+        inspectNetwork()
         if (!foreground || busy || !canOperate(step)) return
+        if (!networkReady) return
         val current = adapter ?: return
         submit(current, step, action)
     }
@@ -350,7 +453,8 @@ class CloudPilotActivity : Activity() {
                 catch (_: Exception) { CloudAuthAdapter.Result.Rejected(CloudAuthAdapter.Failure.INVALID_RESPONSE) }
             runOnUiThread {
                 busy = false
-                if (ticket != generation || !foreground || isDestroyed || adapter !== current) {
+                if (foreground && !isDestroyed) inspectNetwork()
+                if (ticket != generation || !foreground || !networkReady || isDestroyed || adapter !== current) {
                     current.clear()
                     if (!isDestroyed && ::login.isInitialized) updateButtons()
                     return@runOnUiThread

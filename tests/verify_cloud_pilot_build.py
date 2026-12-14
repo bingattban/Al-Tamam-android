@@ -76,7 +76,7 @@ class CloudPilotBuild(unittest.TestCase):
     def test_overlay_replaces_local_startup_and_maintenance(self):
         root = ET.parse(ROOT / "app/src/cloudPilot/AndroidManifest.xml").getroot()
         self.assertEqual([node.get(ANDROID+"name") for node in root.findall("uses-permission")],
-                         ["android.permission.INTERNET"])
+                         ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"])
         app = root.find("application")
         self.assertEqual(app.get(ANDROID+"name"), "android.app.Application")
         self.assertEqual(app.get(ANDROID+"allowBackup"), "false")
@@ -91,6 +91,7 @@ class CloudPilotBuild(unittest.TestCase):
     def test_fixed_network_scope_and_memory_only_credentials(self):
         src = (ROOT / "app/src/cloudPilot/java/com/altamam/app/pilot/CloudPilotActivity.kt").read_text()
         self.assertIn('packageName != "com.altamam.app.acceptance"', src)
+        self.assertIn('checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE)', src)
         self.assertIn('const val PROJECT_REF = "mdsgceocupnlqawyfael"', src)
         self.assertIn('UUID.fromString("b6b6027f-2dcf-4d22-a148-3580042c2594")', src)
         self.assertIn('UUID.fromString("1d716dd8-65d1-4f1d-a1a3-c0d2e5fc1d19")', src)
@@ -169,6 +170,34 @@ class CloudPilotBuild(unittest.TestCase):
         self.assertLess(src.index("if (ticket != generation"), src.index("markStep(step)", src.index("if (ticket != generation")))
         for forbidden in ("getSharedPreferences", "onSaveInstanceState", "ClipboardManager", "Intent.ACTION_SEND"):
             self.assertNotIn(forbidden, src)
+
+    def test_default_network_loss_invalidates_pilot_session(self):
+        src = (ROOT / "app/src/cloudPilot/java/com/altamam/app/pilot/CloudPilotActivity.kt").read_text()
+        for marker in ("NET_CAPABILITY_INTERNET", "NET_CAPABILITY_VALIDATED",
+                       "registerDefaultNetworkCallback(callback, Handler(mainLooper))",
+                       "networkCallback === this", "override fun onLost(network: Network)",
+                       "override fun onCapabilitiesChanged", "observedNetwork != null && network != observedNetwork",
+                       "network == observedNetwork && !validated(capabilities)",
+                       "next == null || next != observedNetwork",
+                       "networkReady && !busy && adapter == null",
+                       "networkReady && !busy && adapter != null"):
+            self.assertIn(marker, src)
+        invalidation = src.split("private fun invalidateNetworkSession()", 1)[1].split("private fun applyNetwork", 1)[0]
+        for marker in ("generation++", "adapter?.clear()", "adapter = null",
+                       "expectedRole = null", "password.text.clear()", "resetChecklist()"):
+            self.assertIn(marker, invalidation)
+        stop = src.split("override fun onStop()", 1)[1].split("override fun onDestroy()", 1)[0]
+        self.assertIn("stopNetworkMonitor()", stop)
+        self.assertIn("unregisterNetworkCallback(callback)", src)
+        login = src.split("private fun signIn()", 1)[1].split("private fun operate", 1)[0]
+        self.assertLess(login.index("inspectNetwork()"), login.index("loginForOrganization"))
+        self.assertIn("!networkReady", login)
+        submit = src.split("private fun submit(", 1)[1]
+        self.assertLess(submit.index("inspectNetwork()"), submit.index("if (ticket != generation"))
+        self.assertIn("!networkReady", submit)
+        self.assertIn("editSave.isEnabled = false", src)
+        self.assertNotIn("android.permission.ACCESS_NETWORK_STATE",
+                         (ROOT / "app/src/main/AndroidManifest.xml").read_text())
 
     def test_daily_edit_review_has_no_live_write_activation(self):
         src = (ROOT / "app/src/cloudPilot/java/com/altamam/app/pilot/CloudPilotActivity.kt").read_text()

@@ -46,10 +46,13 @@ def reviewed_pilot_manifest(manifest):
         return False
     permissions = [node for node in root.iter()
                    if node.tag.rsplit('}', 1)[-1].startswith('uses-permission')]
-    if len(permissions) != 1 or permissions[0].tag != 'uses-permission' or permissions[0].attrib != {ANDROID_NAME: 'android.permission.INTERNET'}:
+    expected_permissions = ['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE']
+    if len(permissions) != len(expected_permissions) or any(
+            node.tag != 'uses-permission' or node.attrib != {ANDROID_NAME: name}
+            for node, name in zip(permissions, expected_permissions)):
         return False
     apps = root.findall('application')
-    if len(apps) != 1 or len(root) != 2:
+    if len(apps) != 1 or len(root) != 3:
         return False
     app = apps[0]
     if app.attrib != {ANDROID_NAME: 'android.app.Application',
@@ -107,7 +110,7 @@ def local_isolation(root):
                     return False
                 continue
             for node in ET.parse(manifest).getroot().iter():
-                if node.tag.rsplit('}', 1)[-1].startswith('uses-permission') and node.get(ANDROID_NAME) == 'android.permission.INTERNET':
+                if node.tag.rsplit('}', 1)[-1].startswith('uses-permission') and node.get(ANDROID_NAME) in ('android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'):
                     return False
         code = root / CODE
         adapter = code / 'security/CloudAuthAdapter.kt'
