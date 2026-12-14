@@ -42,6 +42,8 @@ class CloudPilotActivity : Activity() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var observedNetwork: Network? = null
     private var networkReady = false
+    private val sessionHandler = Handler(android.os.Looper.getMainLooper())
+    private val sessionExpiryCheck = Runnable { scheduleSessionExpiry() }
     private lateinit var keyInput: EditText
     private var embeddedKey = false
     private lateinit var username: EditText
@@ -232,6 +234,7 @@ class CloudPilotActivity : Activity() {
             capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 
     private fun invalidateNetworkSession() {
+        cancelSessionExpiry()
         generation++
         adapter?.clear()
         adapter = null
@@ -316,6 +319,7 @@ class CloudPilotActivity : Activity() {
     }
 
     override fun onStop() {
+        cancelSessionExpiry()
         foreground = false
         stopNetworkMonitor()
         generation++
@@ -332,8 +336,48 @@ class CloudPilotActivity : Activity() {
     }
 
     override fun onDestroy() {
+        cancelSessionExpiry()
         worker.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun cancelSessionExpiry() {
+        sessionHandler.removeCallbacks(sessionExpiryCheck)
+    }
+
+    private fun expireSession() {
+        cancelSessionExpiry()
+        generation++
+        adapter?.clear()
+        adapter = null
+        expectedRole = null
+        password.text.clear()
+        resetChecklist()
+        status.text = "انتهت صلاحية الجلسة المحلية؛ سجّل الدخول من جديد. لم يتم تأكيد إلغاء الجلسة على السيرفر."
+        updateButtons()
+    }
+
+    private fun ensureSessionCurrent(): Boolean {
+        val current = adapter ?: return false
+        if (busy || !foreground || !networkReady) return false
+        if (current.confirmedSessionRemainingMs() == null) {
+            expireSession()
+            return false
+        }
+        return true
+    }
+
+    private fun scheduleSessionExpiry() {
+        cancelSessionExpiry()
+        if (!foreground || busy || !networkReady) return
+        val current = adapter ?: return
+        val remaining = current.confirmedSessionRemainingMs()
+        if (remaining == null) {
+            expireSession()
+            return
+        }
+        // Handler delays use uptime; recheck elapsedRealtime after a delayed callback.
+        sessionHandler.postDelayed(sessionExpiryCheck, minOf(remaining, 1_000L))
     }
 
     private fun canOperate(step: Step): Boolean = when (step) {
@@ -370,6 +414,7 @@ class CloudPilotActivity : Activity() {
     private fun renderEditReview() {
         if (!::editPreview.isInitialized) return
         val board = editBoard ?: return
+        if (!ensureSessionCurrent()) return
         val employee = board.employees.getOrNull(editEmployee.selectedItemPosition - 1)
         val desired = board.statuses.filter { !it.archived }.getOrNull(editStatus.selectedItemPosition - 1)
         val review = if (foreground && !busy && employee != null && desired != null)
@@ -436,12 +481,13 @@ class CloudPilotActivity : Activity() {
     private fun operate(step: Step, action: (CloudAuthAdapter) -> CloudAuthAdapter.Result) {
         inspectNetwork()
         if (!foreground || busy || !canOperate(step)) return
-        if (!networkReady) return
+        if (!networkReady || !ensureSessionCurrent()) return
         val current = adapter ?: return
         submit(current, step, action)
     }
 
     private fun submit(current: CloudAuthAdapter, step: Step, action: (CloudAuthAdapter) -> CloudAuthAdapter.Result) {
+        cancelSessionExpiry()
         busy = true
         clearEditReview()
         rosterRows.text = ""
@@ -457,6 +503,11 @@ class CloudPilotActivity : Activity() {
                 if (ticket != generation || !foreground || !networkReady || isDestroyed || adapter !== current) {
                     current.clear()
                     if (!isDestroyed && ::login.isInitialized) updateButtons()
+                    return@runOnUiThread
+                }
+                // A successful server response may arrive at the UI after its lifetime ended.
+                if (result !is CloudAuthAdapter.Result.Rejected &&
+                    result != CloudAuthAdapter.Result.RemoteLogoutAccepted && !ensureSessionCurrent()) {
                     return@runOnUiThread
                 }
                 when (result) {
@@ -545,12 +596,14 @@ class CloudPilotActivity : Activity() {
                         status.text = "رفض: لم يتم التحقق من العضوية."
                     }
                 }
+                scheduleSessionExpiry()
                 updateButtons()
             }
         }
     }
 
     private fun discard(current: CloudAuthAdapter) {
+        cancelSessionExpiry()
         current.clear()
         adapter = null
         expectedRole = null
