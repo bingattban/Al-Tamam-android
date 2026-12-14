@@ -274,7 +274,11 @@ class CloudPilotActivity : Activity() {
         val manager = getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                if (foreground && networkCallback === this) inspectNetwork()
+                if (foreground && networkCallback === this) {
+                    // A new default network invalidates the old session even before capabilities arrive.
+                    if (observedNetwork != null && network != observedNetwork) applyNetwork(null, false)
+                    inspectNetwork()
+                }
             }
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                 if (foreground && networkCallback === this) {
@@ -285,7 +289,7 @@ class CloudPilotActivity : Activity() {
             override fun onLost(network: Network) {
                 if (foreground && networkCallback === this) {
                     if (network == observedNetwork) applyNetwork(null, false)
-                    inspectNetwork()
+                    // Wait for the new default network's availability/capabilities event.
                 }
             }
         }
