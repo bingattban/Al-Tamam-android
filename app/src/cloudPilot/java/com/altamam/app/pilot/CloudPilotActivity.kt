@@ -115,6 +115,7 @@ class CloudPilotActivity : Activity() {
     private lateinit var refresh: Button
     private lateinit var revalidate: Button
     private lateinit var logout: Button
+    private lateinit var cancelRequest: Button
     private lateinit var scope: Button
     private lateinit var roster: Button
     private lateinit var daily: Button
@@ -213,6 +214,7 @@ class CloudPilotActivity : Activity() {
         editEmployee.onItemSelectedListener = selection
         editStatus.onItemSelectedListener = selection
         logout = action("تسجيل الخروج") { operate(Step.LOGOUT) { it.logout() } }
+        cancelRequest = action("إلغاء العملية ومسح الجلسة محليًا", ::cancelInFlight)
         status = label("لم يتم الاتصال بعد")
         label("ترتيب القبول: الدخول ← التجديد ← إعادة التحقق ← اختبار النطاق ← قائمة الأفراد ← التمام اليومي ← الخروج")
         checklist = label("").apply { isSaveEnabled = false }
@@ -345,6 +347,21 @@ class CloudPilotActivity : Activity() {
         sessionHandler.removeCallbacks(sessionExpiryCheck)
     }
 
+    /** Invalidate the local ticket immediately; the single worker must drain
+     * before a new sign-in. This is not a remote logout or transport abort. */
+    private fun cancelInFlight() {
+        if (!foreground || !busy || adapter == null) return
+        cancelSessionExpiry()
+        generation++
+        adapter?.clear()
+        adapter = null
+        expectedRole = null
+        password.text.clear()
+        resetChecklist()
+        status.text = "أُلغيت العملية محليًا وأزيلت الجلسة؛ لن يُعرض الرد المتأخر. يلزم تسجيل الدخول من جديد بعد انتهاء الطلب السابق. لم يُؤكد إلغاء الجلسة على السيرفر."
+        updateButtons()
+    }
+
     private fun expireSession() {
         cancelSessionExpiry()
         generation++
@@ -435,6 +452,7 @@ class CloudPilotActivity : Activity() {
         refresh.isEnabled = active && canOperate(Step.REFRESH)
         revalidate.isEnabled = active && canOperate(Step.REVALIDATE)
         logout.isEnabled = active && canOperate(Step.LOGOUT)
+        cancelRequest.isEnabled = foreground && busy && adapter != null
         scope.isEnabled = active && canOperate(Step.SCOPE)
         roster.isEnabled = active && canOperate(Step.ROSTER)
         daily.isEnabled = active && canOperate(Step.DAILY)
