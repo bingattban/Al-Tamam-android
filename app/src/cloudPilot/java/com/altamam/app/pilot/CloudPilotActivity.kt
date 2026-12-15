@@ -63,9 +63,11 @@ class CloudPilotActivity : Activity() {
     }
     private val passed = mutableSetOf<Step>()
     private var checklistRole: CloudSessionPreflight.MembershipRole? = null
+    private var dailyAcceptedDay: java.time.LocalDate? = null
 
     private fun resetChecklist(role: CloudSessionPreflight.MembershipRole? = null) {
         passed.clear()
+        dailyAcceptedDay = null
         if (::rosterRows.isInitialized) rosterRows.text = ""
         clearEditReview()
         checklistRole = role
@@ -93,6 +95,7 @@ class CloudPilotActivity : Activity() {
             Step.DAILY -> if (Step.ROSTER in passed) passed.add(step)
             Step.LOGOUT -> if (Step.LOGIN in passed) passed.add(step)
         }
+        if (Step.DAILY !in passed) dailyAcceptedDay = null
         renderChecklist()
     }
 
@@ -384,6 +387,20 @@ class CloudPilotActivity : Activity() {
         return true
     }
 
+    /** A prior day's read is not acceptance for the new official day.
+     * Keep the current authenticated role and prerequisites; require a fresh read. */
+    private fun invalidateDailyEvidenceIfNeeded() {
+        val accepted = dailyAcceptedDay ?: return
+        if (accepted == java.time.LocalDate.now(java.time.ZoneId.of("Asia/Aden"))) return
+        dailyAcceptedDay = null
+        passed.remove(Step.DAILY)
+        passed.remove(Step.LOGOUT)
+        clearEditReview()
+        rosterRows.text = ""
+        renderChecklist()
+        status.text = "تغيّر اليوم الرسمي؛ أُزيلت قراءة التمام السابقة. اقرأ التمام لليوم الجديد."
+    }
+
     private fun scheduleSessionExpiry() {
         cancelSessionExpiry()
         if (!foreground || busy || !networkReady) return
@@ -393,6 +410,7 @@ class CloudPilotActivity : Activity() {
             expireSession()
             return
         }
+        invalidateDailyEvidenceIfNeeded()
         // Handler delays use uptime; recheck elapsedRealtime after a delayed callback.
         sessionHandler.postDelayed(sessionExpiryCheck, minOf(remaining, 1_000L))
     }
@@ -430,6 +448,7 @@ class CloudPilotActivity : Activity() {
 
     private fun renderEditReview() {
         if (!::editPreview.isInitialized) return
+        invalidateDailyEvidenceIfNeeded()
         val board = editBoard ?: return
         if (!ensureSessionCurrent()) return
         val employee = board.employees.getOrNull(editEmployee.selectedItemPosition - 1)
@@ -500,6 +519,7 @@ class CloudPilotActivity : Activity() {
         inspectNetwork()
         if (!foreground || busy || !canOperate(step)) return
         if (!networkReady || !ensureSessionCurrent()) return
+        invalidateDailyEvidenceIfNeeded()
         val current = adapter ?: return
         submit(current, step, action)
     }
@@ -528,6 +548,7 @@ class CloudPilotActivity : Activity() {
                     result != CloudAuthAdapter.Result.RemoteLogoutAccepted && !ensureSessionCurrent()) {
                     return@runOnUiThread
                 }
+                invalidateDailyEvidenceIfNeeded()
                 when (result) {
                     is CloudAuthAdapter.Result.MembershipObserved -> {
                         if (result.organizationId == ORGANIZATION_ID && result.role == expectedRole &&
@@ -584,6 +605,7 @@ class CloudPilotActivity : Activity() {
                             }
                             rosterRows.text = (listOf("التمام: " + result.day,
                                 if (result.statuses.isEmpty()) "لا توجد حالات معرفة على السيرفر." else "الحالات المعرفة: " + result.statuses.size) + lines).joinToString("\n")
+                            dailyAcceptedDay = result.day
                             markStep(step)
                             status.text = "نجحت القراءة اليومية؛ السجلات المسجلة: " + result.attendance.size
                             showEditReview(result)
