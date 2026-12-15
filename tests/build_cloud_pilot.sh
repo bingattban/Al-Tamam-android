@@ -68,6 +68,13 @@ fi
 # Output deliberately separate from normal signed/test APK publication.
 mkdir -p "$out/delivery"
 cp "$normal" "$out/delivery/Al-Tamam-Cloud-Pilot-debug.apk"
+# Verify the exact delivered APK; certificate fingerprint is public evidence,
+# not a permanent field-signing approval. Do not print raw certificate output.
+apksigner="$sdk/build-tools/36.0.0/apksigner"
+[[ -x "$apksigner" ]]
+"$apksigner" verify --print-certs "$out/delivery/Al-Tamam-Cloud-Pilot-debug.apk" > "$out/pilot-signature.txt"
+python3 server/cloud_pilot_signer_fingerprint.py "$out/pilot-signature.txt"
+rm -- "$out/pilot-signature.txt"
 [[ "$(git rev-parse --verify HEAD)" == "$source_commit" ]]
 printf '%s\n' "$source_commit" > "$out/delivery/SOURCE_COMMIT.txt"
 (cd "$out/delivery" &&
