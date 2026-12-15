@@ -7,6 +7,8 @@ on:
       - 'tests/download_cloud_pilot.sh'
       - 'tests/verify_cloud_pilot_build.py'
       - 'server/cloud_pilot_verify_artifact.py'
+      - 'server/cloud_pilot_signer_fingerprint.py'
+      - 'tests/verify_cloud_pilot_signer_evidence.py'
       - '.github/workflows/cloud-pilot-build.yml'
       - 'gradle/**'
       - 'gradlew'
