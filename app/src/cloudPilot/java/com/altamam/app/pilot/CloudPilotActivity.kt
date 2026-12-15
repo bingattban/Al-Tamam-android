@@ -591,10 +591,20 @@ class CloudPilotActivity : Activity() {
                     is CloudAuthAdapter.Result.DailyBoardObserved -> {
                         val expected = if (expectedRole == CloudSessionPreflight.MembershipRole.SUPERVISOR)
                             setOf(ALLOWED_EMPLOYEE_ID) else setOf(ALLOWED_EMPLOYEE_ID, RESTRICTED_EMPLOYEE_ID, SUPERVISOR_EMPLOYEE_ID)
-                        if (result.organizationId == ORGANIZATION_ID && result.role == expectedRole &&
+                        val matchesScope = result.organizationId == ORGANIZATION_ID && result.role == expectedRole &&
                             step == Step.DAILY && result.employees.map { it.id }.toSet() == expected &&
-                            result.employees.size == expected.size &&
-                            result.day == java.time.LocalDate.now(java.time.ZoneId.of("Asia/Aden"))) {
+                            result.employees.size == expected.size
+                        if (matchesScope && result.day != java.time.LocalDate.now(java.time.ZoneId.of("Asia/Aden"))) {
+                            // A valid scoped response for an old day must not be published.
+                            // Retain the verified session, but require an explicit fresh read.
+                            dailyAcceptedDay = null
+                            passed.remove(Step.DAILY)
+                            passed.remove(Step.LOGOUT)
+                            clearEditReview()
+                            rosterRows.text = ""
+                            renderChecklist()
+                            status.text = "تغيّر اليوم أثناء القراءة؛ لم تُعرض البيانات القديمة. اقرأ تمام اليوم الجديد."
+                        } else if (matchesScope && result.day == java.time.LocalDate.now(java.time.ZoneId.of("Asia/Aden"))) {
                             val statuses = result.statuses.associateBy { it.id }
                             val recorded = result.attendance.associateBy { it.employeeId }
                             val lines = result.employees.sortedBy { it.employeeCode }.map { employee ->
