@@ -125,7 +125,7 @@ class CloudPilotActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (packageName != "com.altamam.app.acceptance" ||
+        if (packageName != "com.altamam.app.cloudpilot" ||
             checkSelfPermission(Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) {
             finish()
