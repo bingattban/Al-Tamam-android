@@ -277,6 +277,9 @@ androidComponents {
         if (fieldSigning) variant.enable = false
     }
     onVariants(selector().withBuildType("debug")) { variant ->
+        // Cloud Pilot must coexist with the offline acceptance APK on a phone.
+        // Keep its namespace and all ordinary/field/production identities unchanged.
+        if (cloudPilot) variant.applicationId.set("com.altamam.app.cloudpilot")
         fieldVersion?.let { number ->
             variant.outputs.forEach { output ->
                 output.versionCode.set(number)
