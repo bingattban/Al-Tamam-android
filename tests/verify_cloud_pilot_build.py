@@ -90,7 +90,13 @@ class CloudPilotBuild(unittest.TestCase):
 
     def test_fixed_network_scope_and_memory_only_credentials(self):
         src = (ROOT / "app/src/cloudPilot/java/com/altamam/app/pilot/CloudPilotActivity.kt").read_text()
-        self.assertIn('packageName != "com.altamam.app.acceptance"', src)
+        self.assertIn('packageName != "com.altamam.app.cloudpilot"', src)
+        self.assertNotIn('packageName != "com.altamam.app.acceptance"', src)
+        gradle = (ROOT / "app/build.gradle.kts").read_text()
+        self.assertIn('if (cloudPilot) variant.applicationId.set("com.altamam.app.cloudpilot")', gradle)
+        script = (ROOT / "tests/build_cloud_pilot.sh").read_text()
+        self.assertIn('grep -F "package: name=\'com.altamam.app.acceptance\'" "$out/normal.txt"', script)
+        self.assertIn('grep -F "package: name=\'com.altamam.app.cloudpilot\'" "$out/pilot.txt"', script)
         self.assertIn('checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE)', src)
         self.assertIn('const val PROJECT_REF = "mdsgceocupnlqawyfael"', src)
         self.assertIn('UUID.fromString("b6b6027f-2dcf-4d22-a148-3580042c2594")', src)
