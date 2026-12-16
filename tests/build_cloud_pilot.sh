@@ -49,7 +49,7 @@ fi
 bash gradlew "${args[@]}" -PacceptanceSandbox=true -PcloudPilot=true :app:lintDebug :app:assembleDebug
 [[ -f "$normal" ]]
 "$aapt" dump badging "$normal" > "$out/pilot.txt"
-grep -F "package: name='com.altamam.app.acceptance'" "$out/pilot.txt"
+grep -F "package: name='com.altamam.app.cloudpilot'" "$out/pilot.txt"
 grep -F "uses-permission: name='android.permission.INTERNET'" "$out/pilot.txt"
 grep -F "uses-permission: name='android.permission.ACCESS_NETWORK_STATE'" "$out/pilot.txt"
 grep -F "launchable-activity: name='com.altamam.app.pilot.CloudPilotActivity'" "$out/pilot.txt"
