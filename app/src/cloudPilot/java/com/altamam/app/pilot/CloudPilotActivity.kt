@@ -615,10 +615,39 @@ class CloudPilotActivity : Activity() {
                             }
                             rosterRows.text = (listOf("التمام: " + result.day,
                                 if (result.statuses.isEmpty()) "لا توجد حالات معرفة على السيرفر." else "الحالات المعرفة: " + result.statuses.size) + lines).joinToString("\n")
-                            dailyAcceptedDay = result.day
-                            markStep(step)
-                            status.text = "نجحت القراءة اليومية؛ السجلات المسجلة: " + result.attendance.size
-                            showEditReview(result)
+                            // Read success alone is not evidence of the synthetic attendance fixture.
+                            // Compare the reviewed fixture's exact active states and role-visible rows.
+                            val present = result.statuses.singleOrNull {
+                                !it.archived && it.name == "حاضر - تجريبي" && it.symbol == "ح" &&
+                                    it.colorHex.equals("#15803D", ignoreCase = true)
+                            }
+                            val absent = result.statuses.singleOrNull {
+                                !it.archived && it.name == "غائب - تجريبي" && it.symbol == "غ" &&
+                                    it.colorHex.equals("#B91C1C", ignoreCase = true)
+                            }
+                            val expectedRows = if (expectedRole == CloudSessionPreflight.MembershipRole.SUPERVISOR)
+                                setOf(ALLOWED_EMPLOYEE_ID) else setOf(ALLOWED_EMPLOYEE_ID, RESTRICTED_EMPLOYEE_ID)
+                            val fixtureMatches = present != null && absent != null &&
+                                result.statuses.size == 2 &&
+                                result.attendance.size == expectedRows.size &&
+                                recorded.keys == expectedRows &&
+                                result.attendance.all { it.revision == 1L } &&
+                                recorded[ALLOWED_EMPLOYEE_ID]?.statusId == present.id &&
+                                (RESTRICTED_EMPLOYEE_ID !in expectedRows ||
+                                    recorded[RESTRICTED_EMPLOYEE_ID]?.statusId == absent.id)
+                            if (fixtureMatches) {
+                                dailyAcceptedDay = result.day
+                                markStep(step)
+                                status.text = "نجحت القراءة اليومية وطابقت بيانات الاختبار؛ السجلات المسجلة: " + result.attendance.size
+                                showEditReview(result)
+                            } else {
+                                dailyAcceptedDay = null
+                                passed.remove(Step.DAILY)
+                                passed.remove(Step.LOGOUT)
+                                clearEditReview()
+                                renderChecklist()
+                                status.text = "نجح الاتصال والقراءة، لكن بيانات الحضور والغياب التجريبية لليوم غير مكتملة أو غير مطابقة. لم تُعتمد خطوة التمام. أعد القراءة بعد تجهيز البيانات المعتمدة."
+                            }
                         } else {
                             discard(current)
                             resetChecklist()
