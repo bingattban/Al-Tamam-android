@@ -34,6 +34,21 @@ class CloudPilotOfficialDayContract(unittest.TestCase):
                         daily.index("dailyAcceptedDay = result.day"))
         self.assertLess(daily.index("dailyAcceptedDay = result.day"), daily.index("markStep(step)"))
         self.assertEqual(self.src.count("dailyAcceptedDay = result.day"), 1)
+        # Preserve the same test count: daily acceptance must also observe
+        # the reviewed synthetic fixture, not just a successful empty read.
+        fixture = daily.split("val fixtureMatches =", 1)[1].split("if (fixtureMatches)", 1)[0]
+        for marker in ("present != null", "absent != null", "result.statuses.size == 2",
+                       "result.attendance.size == expectedRows.size", "recorded.keys == expectedRows",
+                       "it.revision == 1L", "recorded[ALLOWED_EMPLOYEE_ID]?.statusId == present.id",
+                       "recorded[RESTRICTED_EMPLOYEE_ID]?.statusId == absent.id"):
+            self.assertIn(marker, fixture)
+        self.assertLess(daily.index("if (fixtureMatches)"), daily.index("dailyAcceptedDay = result.day"))
+        incomplete = daily.split("showEditReview(result)", 1)[1].split("} else {", 2)[1]
+        for marker in ("dailyAcceptedDay = null", "passed.remove(Step.DAILY)",
+                       "passed.remove(Step.LOGOUT)", "clearEditReview()", "renderChecklist()"):
+            self.assertIn(marker, incomplete)
+        self.assertNotIn("markStep(", incomplete)
+        self.assertNotIn("discard(current)", incomplete)
 
     def test_timer_selection_and_operation_boundaries_recheck_day(self):
         for start, end, later in (
