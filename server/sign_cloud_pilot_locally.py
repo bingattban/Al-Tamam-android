@@ -73,6 +73,48 @@ def check_pilot_identity(report):
         raise ValueError("local login must not be exposed")
 
 
+def pilot_version_code(report):
+    check_pilot_identity(report)
+    row = next(row for row in report.splitlines() if row.startswith("package:"))
+    values = re.findall(r"(?:^|\s)versionCode='([^']*)'(?=\s|$)", row)
+    if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]{0,9}", values[0]):
+        raise ValueError("invalid pilot version code")
+    version = int(values[0])
+    if not 1 <= version <= 2100000000:
+        raise ValueError("pilot version code out of range")
+    return version
+
+
+def require_upgrade(current_badging, previous_badging):
+    if pilot_version_code(current_badging) <= pilot_version_code(previous_badging):
+        raise ValueError("pilot upgrade requires a strictly newer version")
+
+
+def verify_previous(args, folder, signer, aapt, current_badging):
+    """Read-only comparison with an independently pinned prior signed APK."""
+    if args.previous_apk is None:
+        return
+    previous = Path(folder) / "previous-pilot.apk"
+    # Snapshot the exact pinned bytes before inspecting signature and manifest.
+    with args.previous_apk.open("rb") as source, previous.open("xb") as output:
+        count = 0
+        while True:
+            block = source.read(65536)
+            if not block:
+                break
+            count += len(block)
+            if count > MAX_APK:
+                raise ValueError("previous APK too large")
+            output.write(block)
+    if not hmac.compare_digest(sha_apk(previous), args.previous_apk_sha256):
+        raise ValueError("previous APK digest mismatch")
+    cert = fingerprint(run([signer, "verify", "--print-certs", previous]).decode("utf-8"))
+    if not hmac.compare_digest(cert, args.pilot_cert):
+        raise ValueError("previous APK signer differs from enrolled pilot")
+    previous_badging = run([aapt, "dump", "badging", previous]).decode("utf-8")
+    require_upgrade(current_badging, previous_badging)
+
+
 def sha_apk(path):
     with path.open("rb") as stream:
         return digest(stream, MAX_APK)[0]
@@ -91,9 +133,18 @@ def main():
     parser.add_argument("--production-cert", required=True)
     parser.add_argument("--local-field-cert", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--previous-apk", type=Path, help="Independently verified prior signed pilot APK")
+    parser.add_argument("--previous-apk-sha256", help="Independently retained SHA-256 of prior APK")
     args = parser.parse_args()
     try:
         validate_local(args)
+        if (args.previous_apk is None) != (args.previous_apk_sha256 is None):
+            raise ValueError("both previous APK arguments are required together")
+        if args.previous_apk is not None:
+            if not re.fullmatch(r"[0-9a-f]{64}", args.previous_apk_sha256):
+                raise ValueError("invalid previous APK digest")
+            if not args.previous_apk.is_file() or args.previous_apk.is_symlink():
+                raise ValueError("previous APK must be a regular non-symlink file")
         evidence = check(args.archive, args.expected_source, args.expected_archive_sha256,
                          args.expected_signer_sha256, args.android_sdk)
         tools = args.android_sdk.resolve() / "build-tools" / "36.0.0"
@@ -118,7 +169,8 @@ def main():
             if not hmac.compare_digest(sha_apk(original), evidence["apk_sha256"]):
                 raise ValueError("download changed")
             badging = run([aapt, "dump", "badging", original]).decode("utf-8")
-            check_pilot_identity(badging)
+            pilot_version_code(badging)
+            verify_previous(args, directory, signer, aapt, badging)
             run([align, "-c", "4", original])
             if not sys.stdin.isatty():
                 raise ValueError("password prompts require a private interactive terminal")

@@ -4,7 +4,9 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,7 +74,7 @@ class SignedDeliveryReview(unittest.TestCase):
         # non-pilot APK identities before asking the operator for a password.
         sys.path.insert(0, str(ROOT / "server"))
         try:
-            from sign_cloud_pilot_locally import check_pilot_identity
+            from sign_cloud_pilot_locally import check_pilot_identity, verify_previous
             badging = ("package: name='com.altamam.app.cloudpilot' versionCode='1' versionName='1.0'\n"
                        "uses-permission: name='android.permission.INTERNET'\n"
                        "uses-permission: name='android.permission.ACCESS_NETWORK_STATE'\n"
@@ -87,6 +89,30 @@ class SignedDeliveryReview(unittest.TestCase):
             ):
                 with self.assertRaises(ValueError):
                     check_pilot_identity(invalid)
+            # The prior signed APK must match independently retained bytes,
+            # the enrolled certificate and a strictly older actual version.
+            prior = self.root / "prior.apk"
+            prior.write_bytes(self.apk)
+            args = SimpleNamespace(previous_apk=prior, previous_apk_sha256=sha(self.apk),
+                                   pilot_cert=SIGNER)
+            newer = badging.replace("versionCode='1'", "versionCode='84'")
+            signature = ("Signer #1 certificate SHA-256 digest: " + SIGNER + "\n").encode()
+            def inspect(command):
+                self.assertEqual(Path(command[-1]).read_bytes(), self.apk)
+                return signature if command[1] == "verify" else badging.encode()
+            with TemporaryDirectory() as folder, patch("sign_cloud_pilot_locally.run", side_effect=inspect):
+                verify_previous(args, folder, "apksigner", "aapt2", newer)
+            with TemporaryDirectory() as folder, patch("sign_cloud_pilot_locally.run", side_effect=inspect):
+                with self.assertRaises(ValueError):
+                    verify_previous(args, folder, "apksigner", "aapt2", badging)
+            with TemporaryDirectory() as folder, patch("sign_cloud_pilot_locally.run", return_value=signature.replace(SIGNER.encode(), b"c" * 64)):
+                with self.assertRaises(ValueError):
+                    verify_previous(args, folder, "apksigner", "aapt2", newer)
+            args.previous_apk_sha256 = "d" * 64
+            with TemporaryDirectory() as folder, patch("sign_cloud_pilot_locally.run") as tool:
+                with self.assertRaises(ValueError):
+                    verify_previous(args, folder, "apksigner", "aapt2", newer)
+                tool.assert_not_called()
         finally:
             sys.path.pop(0)
 
