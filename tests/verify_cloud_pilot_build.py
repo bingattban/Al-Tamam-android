@@ -252,6 +252,11 @@ class CloudPilotBuild(unittest.TestCase):
         self.assertIn("-PacceptanceSandbox=true -PcloudPilot=true :app:lintDebug :app:assembleDebug", script)
         self.assertIn("Normal acceptance APK includes pilot network surface", script)
         self.assertIn("Pilot unexpectedly exposes local sign-in", script)
+        self.assertIn('args+=("-PcloudPilotVersion=$pilot_version")', script)
+        self.assertLess(script.index("-PacceptanceSandbox=true :app:assembleDebug"),
+                        script.index('args+=("-PcloudPilotVersion=$pilot_version")'))
+        self.assertIn("versionCode='${pilot_version:-1}'", script)
+        self.assertIn("versionCode='1'", script)
         self.assertIn("sha256sum Al-Tamam-Cloud-Pilot-debug.apk SOURCE_COMMIT.txt > SHA256SUMS", script)
         self.assertIn("sha256sum -c SHA256SUMS", script)
         self.assertIn('source_commit=$(git rev-parse --verify HEAD)', script)
