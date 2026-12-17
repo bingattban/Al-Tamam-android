@@ -68,6 +68,27 @@ class SignedDeliveryReview(unittest.TestCase):
         self.assertEqual(evidence["source_commit"], SOURCE)
         self.assertFalse(evidence["independent_phone_evidence_verified"])
         self.assertFalse(evidence["field_approved"])
+        # The local signing tool must reject the old shared package and all
+        # non-pilot APK identities before asking the operator for a password.
+        sys.path.insert(0, str(ROOT / "server"))
+        try:
+            from sign_cloud_pilot_locally import check_pilot_identity
+            badging = ("package: name='com.altamam.app.cloudpilot' versionCode='1' versionName='1.0'\n"
+                       "uses-permission: name='android.permission.INTERNET'\n"
+                       "uses-permission: name='android.permission.ACCESS_NETWORK_STATE'\n"
+                       "launchable-activity: name='com.altamam.app.pilot.CloudPilotActivity'\n")
+            check_pilot_identity(badging)
+            for invalid in (
+                badging.replace("com.altamam.app.cloudpilot", "com.altamam.app.acceptance"),
+                badging.replace("com.altamam.app.cloudpilot", "com.altamam.app"),
+                badging.replace("android.permission.INTERNET", "android.permission.RECEIVE_BOOT_COMPLETED"),
+                badging + "launchable-activity: name='com.altamam.app.ui.LoginActivity'\n",
+                badging + "package: name='com.altamam.app.cloudpilot'\n",
+            ):
+                with self.assertRaises(ValueError):
+                    check_pilot_identity(invalid)
+        finally:
+            sys.path.pop(0)
 
     def test_wrong_source_or_archive_digest_rejected(self):
         self.assert_rejected(self.run_cli(source="c" * 40))
