@@ -86,6 +86,62 @@ class PhoneDeliveryReview(unittest.TestCase):
 
     def test_repacked_zip_with_changed_apk_rejects_old_report(self):
         self.make_report(complete=True)
+        # The same observation workflow must bind a privately re-signed APK
+        # to its own bytes, not the original CI APK. SDK tools here are fixtures.
+        root = Path(self.folder.name)
+        signed = b"locally signed synthetic fixture"
+        local = root / "local"
+        local.mkdir()
+        candidate = local / "Al-Tamam-Cloud-Pilot-local-signed.apk"
+        candidate.write_bytes(signed)
+        original_signer, local_signer = "b" * 64, "c" * 64
+        record = {"schema": 1, "package": "com.altamam.app.cloudpilot",
+                  "source_commit": SOURCE, "original_archive_sha256": self.digest,
+                  "original_apk_sha256": sha(self.apk), "original_signer_sha256": original_signer,
+                  "signed_apk_sha256": sha(signed), "pilot_signer_sha256": local_signer,
+                  "scope": "private_local_pilot_only", "field_approved": False,
+                  "physical_upgrade_verified": False}
+        (local / "LOCAL_PILOT_SIGNING.json").write_text(json.dumps(record), encoding="utf-8")
+        sdk = root / "sdk"
+        tools = sdk / "build-tools/36.0.0"
+        tools.mkdir(parents=True)
+        signer = tools / "apksigner"
+        signer.write_text("#!" + sys.executable + "\n"
+            + "import sys\nfrom pathlib import Path\n"
+            + "assert sys.argv[1:3] == ['verify', '--print-certs']\n"
+            + "data = Path(sys.argv[3]).read_bytes()\n"
+            + "pins = " + repr({self.apk: original_signer, signed: local_signer}) + "\n"
+            + "print('Signer #1 certificate SHA-256 digest: ' + pins[data])\n", encoding="utf-8")
+        signer.chmod(0o700)
+        aapt = tools / "aapt2"
+        badging = ("package: name='com.altamam.app.cloudpilot' versionCode='1'\n"
+                   "uses-permission: name='android.permission.INTERNET'\n"
+                   "uses-permission: name='android.permission.ACCESS_NETWORK_STATE'\n"
+                   "launchable-activity: name='com.altamam.app.pilot.CloudPilotActivity'\n")
+        aapt.write_text("#!" + sys.executable + "\n"
+            + "import sys\nfrom pathlib import Path\n"
+            + "assert sys.argv[1:3] == ['dump', 'badging']\n"
+            + "assert Path(sys.argv[3]).read_bytes() == " + repr(signed) + "\n"
+            + "print(" + repr(badging) + ")\n", encoding="utf-8")
+        aapt.chmod(0o700)
+        args = ("--local-delivery", str(local), "--expected-original-signer-sha256", original_signer,
+                "--expected-local-signer-sha256", local_signer, "--expected-local-apk-sha256",
+                sha(signed), "--android-sdk", str(sdk))
+        local_result = self.run_cli(*args, "--template")
+        self.assertEqual(local_result.returncode, 0, local_result.stderr)
+        checklist = json.loads(local_result.stdout)
+        self.assertEqual(checklist["apk_sha256"], sha(signed))
+        self.assertEqual(self.run_cli(*args, "--report", str(self.report)).returncode, 2)
+        for cases in checklist["roles"].values():
+            for case in cases:
+                cases[case] = "pass"
+        local_report = root / "local-report.json"
+        local_report.write_text(json.dumps(checklist), encoding="utf-8")
+        reviewed = self.run_cli(*args, "--report", str(local_report))
+        self.assertEqual(reviewed.returncode, 0, reviewed.stderr)
+        self.assertFalse(json.loads(reviewed.stdout)["field_approved"])
+        candidate.write_bytes(signed + b"tampered")
+        self.assertEqual(self.run_cli(*args, "--template").returncode, 2)
         self.apk += b"different bytes"
         self.write_archive()
         result = self.run_cli("--report", str(self.report))
