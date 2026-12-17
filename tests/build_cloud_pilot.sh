@@ -16,6 +16,17 @@ if [[ -n "${ALTAMAM_PILOT_URL:-}" || -n "${ALTAMAM_PILOT_PUBLISHABLE_KEY:-}" ]];
         exit 1
     fi
 fi
+# CI uses the workflow's increasing run number; reruns keep the same version.
+# A local build is version 1 unless the operator explicitly selects a preview number.
+pilot_version="${ALTAMAM_PILOT_PREVIEW_VERSION:-}"
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    [[ -z "$pilot_version" && "${GITHUB_RUN_NUMBER:-}" =~ ^[1-9][0-9]{0,9}$ ]]
+    [[ "$GITHUB_RUN_NUMBER" -lt 2100000000 ]]
+    pilot_version=$((GITHUB_RUN_NUMBER + 1))
+fi
+if [[ -n "$pilot_version" ]]; then
+    [[ "$pilot_version" =~ ^[1-9][0-9]{0,9}$ && "$pilot_version" -ge 2 && "$pilot_version" -le 2100000000 ]]
+fi
 python3 tests/check_build_integrity.py wrapper
 # Record the actual checkout, not the PR head metadata (CI may build a merge ref).
 source_commit=$(git rev-parse --verify HEAD)
@@ -34,7 +45,7 @@ bash gradlew "${args[@]}" -PacceptanceSandbox=true :app:assembleDebug
 normal=app/build/outputs/apk/debug/app-debug.apk
 [[ -f "$normal" ]]
 "$aapt" dump badging "$normal" > "$out/normal.txt"
-grep -F "package: name='com.altamam.app.acceptance'" "$out/normal.txt"
+grep -F "package: name='com.altamam.app.acceptance'" "$out/normal.txt" | grep -F "versionCode='1'"
 if grep -Fq 'android.permission.INTERNET' "$out/normal.txt" ||
    grep -Fq 'android.permission.ACCESS_NETWORK_STATE' "$out/normal.txt" ||
    grep -Fq 'CloudPilotActivity' "$out/normal.txt"; then
@@ -46,10 +57,17 @@ if grep -Fq 'pilot_embedded_publishable_key' "$out/normal-resources.txt"; then
     echo 'Normal acceptance APK includes pilot configuration' >&2
     exit 1
 fi
+if [[ -n "$pilot_version" ]]; then
+    args+=("-PcloudPilotVersion=$pilot_version")
+fi
 bash gradlew "${args[@]}" -PacceptanceSandbox=true -PcloudPilot=true :app:lintDebug :app:assembleDebug
 [[ -f "$normal" ]]
 "$aapt" dump badging "$normal" > "$out/pilot.txt"
-grep -F "package: name='com.altamam.app.cloudpilot'" "$out/pilot.txt"
+grep -F "package: name='com.altamam.app.cloudpilot'" "$out/pilot.txt" | grep -F "versionCode='${pilot_version:-1}'"
+if [[ -n "$pilot_version" ]]; then
+    grep -F "package: name='com.altamam.app.cloudpilot'" "$out/pilot.txt" | grep -F "versionName='1.0-pilot.$pilot_version'"
+fi
+printf 'CLOUD_PILOT_VERSION_CODE=%s\n' "${pilot_version:-1}"
 grep -F "uses-permission: name='android.permission.INTERNET'" "$out/pilot.txt"
 grep -F "uses-permission: name='android.permission.ACCESS_NETWORK_STATE'" "$out/pilot.txt"
 grep -F "launchable-activity: name='com.altamam.app.pilot.CloudPilotActivity'" "$out/pilot.txt"
