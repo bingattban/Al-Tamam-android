@@ -52,6 +52,16 @@ val fieldVersion = providers.gradleProperty("fieldPreviewVersion").orNull?.let {
     require(number in 2..2100000000L) { "Field preview version out of range" }
     number.toInt()
 }
+// Separate preview version for Cloud Pilot only. Never changes ordinary builds.
+val pilotVersion = providers.gradleProperty("cloudPilotVersion").orNull?.let { value ->
+    require(cloudPilot && acceptanceSandbox && !sqlcipherProbe && !officialSigning && !keystorePropsFile.exists()) {
+        "Pilot preview version requires an isolated Cloud Pilot workspace"
+    }
+    require(Regex("[1-9][0-9]{0,9}").matches(value)) { "Invalid pilot preview version" }
+    val number = value.toLong()
+    require(number in 2..2100000000L) { "Pilot preview version out of range" }
+    number.toInt()
+}
 if (cloudPilot) {
     require(acceptanceSandbox && !sqlcipherProbe && !officialSigning && !keystorePropsFile.exists()) {
         "Cloud pilot requires an isolated unsigned debug acceptance workspace"
@@ -271,7 +281,7 @@ android {
     }
 }
 
-// Leave normal, Release, probe and Cloud Pilot version metadata unchanged.
+// Leave normal, Release and probe version metadata unchanged.
 androidComponents {
     beforeVariants(selector().withBuildType("release")) { variant ->
         if (fieldSigning) variant.enable = false
@@ -280,6 +290,12 @@ androidComponents {
         // Cloud Pilot must coexist with the offline acceptance APK on a phone.
         // Keep its namespace and all ordinary/field/production identities unchanged.
         if (cloudPilot) variant.applicationId.set("com.altamam.app.cloudpilot")
+        pilotVersion?.let { number ->
+            variant.outputs.forEach { output ->
+                output.versionCode.set(number)
+                output.versionName.set("1.0-pilot.$number")
+            }
+        }
         fieldVersion?.let { number ->
             variant.outputs.forEach { output ->
                 output.versionCode.set(number)
